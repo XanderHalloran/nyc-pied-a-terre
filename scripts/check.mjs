@@ -65,7 +65,7 @@ const found = (/** @type {string} */ q, /** @type {Record<string, string>} */ re
 
 test('search finds a DOF address however a person types it', () => {
   const fifth = { address: '950 5 Avenue', unit: '10', borough: 'Manhattan', zip: '10028' }
-  for (const q of ['fifth avenue', 'FIFTH AVE', '950 Fifth Avenue', '950 5th Ave.', '950 5 avenue', '950 Fifth Ave Apt 10',
+  for (const q of ['fifth avenue', 'FIFTH AVE', '5 avenue', '950 Fifth Avenue', '950 5th Ave.', '950 5 avenue', '950 Fifth Ave Apt 10',
     '950 Fifth Avenue #10', '950 Fifth Avenue, New York, NY 10028'])
     assert.ok(found(q, fifth), q)
   assert.ok(found('fifth avenue', { address: '950 5th Avenue' }), 'DOF sometimes keeps the suffix')
@@ -99,6 +99,103 @@ test('search finds a DOF address however a person types it', () => {
   assert.ok(found('100 West 57 Street E 5', { address: '100 West 57 Street', unit: 'E5' }))
   // a name is matched as typed: an initial may stand for a spelled-out middle name
   assert.ok(found('Raymond W Keller', { address: '1 Main Street', owner_name: 'KELLER, RAYMOND WALTER III' }))
+  // a house number inside DOF's range, on the same side of the street; spelled out on either side
+  assert.ok(found('150 Reade St', { address: '148-152 Reade Street' }))
+  assert.ok(found('109 Avenue C', { address: '107-109 Avenue C' }))
+  assert.ok(found('One Sutton Place', { address: '1 Sutton Place' }))
+  assert.ok(found('1 Gracie Terrace', { address: 'One Gracie Terrace' }))
+  // the address an owner is named for: One Fifth Avenue is filed as 4 East 8 Street, and a corner
+  // co-op under its avenue, its name often without the street type
+  assert.ok(found('One Fifth Avenue', { address: '4 East 8 Street', owner_name: 'ONE FIFTH AVE APT CORP' }))
+  assert.ok(found('300 E 74 St', { address: '1408 2 Avenue', borough: 'Manhattan', owner_name: '300 E 74 OWNERS CORP' }))
+  // a direction word that ends a street's name, before an apartment
+  assert.ok(found('200 Central Park South 15 N', { address: '200 Central Park South', unit: '15N' }))
+  // a typed direction where DOF wrote none
+  assert.ok(found('21 East 61st Street', { address: '21 61ST Street', unit: '7A' }))
+  // Harlem's boulevards: DOF's cut-off names, and the avenues they continue
+  const harlem = (/** @type {string} */ address) => ({ address, borough: 'Manhattan' })
+  assert.ok(found('2040 Frederick Douglass Blvd', harlem('2040 Frederick Douglass B')))
+  assert.ok(found('2235 8th Ave', harlem('2235 Fredrick Douglass Bl')))
+  assert.ok(found('1851 Adam Clayton Powell Jr Blvd', harlem('1851 Adam C Powell Blvd')))
+  assert.ok(found('1851 7th Avenue', harlem('1851 Adam C Powell Blvd')))
+  assert.ok(found('malcolm x blvd', harlem('181 Lenox Avenue')))
+  // names DOF splits in two
+  assert.ok(found('MacDougal Street', { address: '44 Mac Dougal Street' }))
+  assert.ok(found('LaGuardia Place', { address: '526 La Guardia Place' }))
+  // a pasted Queens address carries its neighbourhood as the city, which DOF's record lacks
+  assert.ok(found('68-12 110th St, Forest Hills, NY 11375', { address: '68-12 110 Street', borough: 'Queens', zip: '11375' }))
+  assert.ok(found('1 Main St, The Bronx, NY 10451', { address: '1 Main Street', borough: 'Bronx', zip: '10451' }))
+  assert.ok(found('68-12 110th St Forest Hills NY 11375', { address: '68-12 110 Street', borough: 'Queens', zip: '11375' }))
+  assert.ok(found('950 Fifth Avenue, New York, NY 10028, US', fifth))
+  // the apartment typed first, as a number or a letter, bare or with "#" or "Apt"
+  for (const q of ['#2 42 Downing St', '2 42 Downing Street', '#2, 42 Downing Street', 'Apt 2, 42 Downing St'])
+    assert.ok(found(q, { address: '42 Downing Street', unit: '2' }), q)
+  assert.ok(found('#E 12 White St', { address: '12 White Street', unit: 'E' }))
+  assert.ok(found('Apt 4, 26 Avenue B', { address: '26 Avenue B', unit: '4' }))
+  assert.ok(found('Brooklyn, 212 St Johns Pl', { address: '212 St Johns Place', borough: 'Brooklyn' }))
+  assert.ok(found('17 St Lukes Place', { address: '17 St Lukes Place' }), 'St before a name is Saint')
+  // DOF's way of writing a street, with a borough, ZIP or direction after it
+  assert.ok(found('5 Avenue 10028', fifth))
+  assert.ok(found('8 Avenue Manhattan', { address: '48 8 Avenue', borough: 'Manhattan' }))
+  assert.ok(found('7 Avenue South', { address: '54 7 Avenue South' }))
+  assert.ok(found('141 5 Avenue, PH-WE', { address: '141 5 Avenue', unit: 'PH-WE' }))
+  assert.ok(found('1110 Park Avenue Apt A', { address: '1110 Park Avenue', unit: 'A' }), 'an apartment letter, not Avenue A')
+  assert.ok(found('950 Fifth Avenue A', { ...fifth, unit: 'A' }))
+  // a street named by a type word, and a cardinal word that names the street
+  assert.ok(found('143 Court', { address: '143 Court Street', borough: 'Brooklyn' }))
+  assert.ok(found('14 Boulevard', { address: '14 Boulevard', borough: 'Queens' }))
+  assert.ok(found('Four Corners Road', { address: '300 Four Corners Road' }))
+  // floors DOF names by their ordinal, typed as written or as a floor
+  assert.ok(found('132 East 72nd Street Apt 10TH', { address: '132 East 72 Street', unit: '10TH' }))
+  assert.ok(found('210 Bowery 2nd Floor', { address: '210 Bowery', unit: '2ND F' }))
+  assert.ok(found('1020 5 Avenue #03RD', { address: '1020 5 Avenue', unit: '03RD' }))
+  // house numbers DOF writes its own way: glued, Queens's without the hyphen, a typed range, "321A"
+  assert.ok(found('132 West 83rd Street', { address: '132134 West 83RD Street' }))
+  assert.ok(found('6812 110th St', { address: '68-12 110 Street', borough: 'Queens' }))
+  assert.ok(found('39-25-39-65 51 Street', { address: '39-25-39-65 51 Street', borough: 'Queens' }))
+  assert.ok(found('103-105 West 105th Street', { address: '103 West 105 Street' }))
+  assert.ok(found('321-A Greenwich St', { address: '321A Greenwich Street' }))
+  assert.ok(found('1-00075-0043', { address: '26 Cliff Street', bbl: '1000750043' }), 'a BBL written with dashes')
+  // a corner co-op pasted with its city and ZIP
+  assert.ok(found('229 E 7th St, New York, NY 10009', { address: '107-109 Avenue C', borough: 'Manhattan', zip: '10009', owner_name: '229 E 7TH ST HDFC CORP' }))
+  // an owner's name typed as DOF writes it, numbers and all
+  assert.ok(found('315 321 Apt Corp', { address: '321 East 12 Street', owner_name: '315 321 APT CORP' }))
+  assert.ok(found('22ND AND 11TH ASSOCIATES, L.L.C.', { address: '505 West 22 Street', owner_name: '22ND AND 11TH ASSOCIATES, L.L.C.' }))
+  assert.ok(found('2021 revocable trust', { address: '26 Bank Street', owner_name: 'JANE DOE 2021 REVOCABLE TRUST' }))
+  assert.ok(found('343 West 47th Street LLC', { address: '353 East 19 Street', owner_name: '343 WEST 47TH STREET LLC' }))
+  // a borough after a street with no type word, and a penthouse written in two words
+  assert.ok(found('15 Central Park West Manhattan', { address: '15 Central Park West', borough: 'Manhattan', unit: '9G' }))
+  assert.ok(found('132 E 72nd Manhattan', { address: '132 East 72 Street', borough: 'Manhattan' }))
+  assert.ok(found('1 Central Park West PH 48A', { address: '1 Central Park West', unit: 'PH48A' }))
+  // a lettered avenue with its ZIP, and Saint with a ZIP: not a postal city
+  assert.ok(found('113 Avenue C 10009', { address: '113 Avenue C', zip: '10009' }))
+  assert.ok(found('69 St Marks 10003', { address: '69 St Marks Place', zip: '10003' }))
+  // USPS "Hts", and names DOF writes as one word typed as two
+  assert.ok(found('148 Columbia Hts', { address: '148 Columbia Heights', borough: 'Brooklyn' }))
+  assert.ok(found('40 Le Roy St', { address: '40 Leroy Street' }))
+  // lettered and glued houses before a bare apartment, a slash range, DOF's numbered avenue and a letter
+  assert.ok(found('292A Sackett Street 2 Brooklyn', { address: '292A Sackett Street', unit: '2', borough: 'Brooklyn' }))
+  assert.ok(found('775 Park Avenue 10D', { address: '765/775 Park Avenue', unit: '10D' }))
+  assert.ok(found('54 7 Ave S', { address: '54 7 Avenue South' }))
+  assert.ok(found('4620 12 Avenue A', { address: '4620 12 Avenue', unit: 'A', borough: 'Brooklyn' }))
+  assert.ok(found('317-19 East 3 Street', { address: '317-319 East 3 Street' }), 'an abbreviated range')
+  // pasted and sloppy input: ZIP+4, a dash from a listing, "#" and "Apt" glued on, a BBL as block/lot
+  assert.ok(found('950 Fifth Avenue, New York, NY 10028-1234', fifth))
+  assert.ok(found('68–12 110th St', { address: '68-12 110 Street', borough: 'Queens' }))
+  assert.ok(found('42 Downing St#2', { address: '42 Downing Street', unit: '2' }))
+  assert.ok(found('42 Downing St Apt2', { address: '42 Downing Street', unit: '2' }))
+  assert.ok(found('1/75/43', { address: '26 Cliff Street', bbl: '1000750043' }))
+  assert.ok(found('217-02 Hillside Ave, Queens Village, NY 11427', { address: '217-02 Hillside Avenue', borough: 'Queens', zip: '11427' }))
+  assert.ok(!found('1 Main St, Brooklyn, NY', { address: '1 Main Street', borough: 'Queens' }), 'a borough is not a postal city to drop')
+  // owners as people type them: no periods or apostrophes, "and" for "&", words in any order
+  assert.ok(found("daniel o'brien", { address: '1 Main Street', owner_name: "O'BRIEN, DANIEL" }))
+  assert.ok(found('obrien', { address: '1 Main Street', owner_name: "O'BRIEN, DANIEL" }))
+  assert.ok(found('smith and jones', { address: '1 Main Street', owner_name: 'SMITH & JONES' }))
+  assert.ok(found('29 Chelsea Square North LP', { address: '465 West 21 Street', owner_name: '29 CHELSEA SQUARE NORTH, L.P.' }))
+  assert.ok(found('2022 trust', { address: '1 Main Street', owner_name: 'SMITH FAMILY TRUST 2022' }))
+  // the word still being typed: the record stays listed all the way through
+  for (const q of ['165 E 6', '165 E 62', '165 E 62n', '950 F', '950 Fif', '128 Manh'])
+    assert.ok(found(q, q.startsWith('165') ? { address: '165 East 62 Street' } : q.startsWith('950') ? fifth : { address: '128 Manhattan Avenue', borough: 'Manhattan' }), q)
 })
 
 test('search never offers a different property for a typed address', () => {
@@ -122,6 +219,57 @@ test('search never offers a different property for a typed address', () => {
   // the words search adds to an address never match the middle of a typed name
   assert.ok(!found('erica', { address: '442 Avenue Of The Amer' }))
   assert.ok(!found('nyc apt llc', { address: '1 Main Street', owner_name: 'MAIN LLC' }), 'a name keeps every word')
+  // a house number is DOF's house number, whole: not part of another, an apartment, or the street
+  assert.ok(!found('15 East 63rd St', { address: '150 East 63 Street' }))
+  assert.ok(!found('15 East 63rd St', { address: '115 East 63 Street' }))
+  assert.ok(!found('15 East 63rd St', { address: '200 East 63 Street', unit: '15' }))
+  assert.ok(!found('15 East 63 St', { address: '63 East 15 Street' }))
+  assert.ok(!found('149 Reade St', { address: '148-152 Reade Street' }), 'the other side of the street')
+  // a street number is the street's: not the house number, part of 163, or an owner's house number
+  assert.ok(!found('5 avenue', { address: '5 Park Avenue' }))
+  assert.ok(!found('east 63 street', { address: '63 East 9 Street' }))
+  assert.ok(!found('east 63rd street', { address: '200 East 163RD Street' }))
+  assert.ok(!found('east 63 street', { address: '63 Cranberry Street', owner_name: '63 CRANBERRY ST LLC' }))
+  assert.ok(!found('15 Main St', { address: '100 Main Street', owner_name: '15 BROAD ST LLC' }))
+  // Brooklyn's Malcolm X Boulevard is not Lenox Avenue
+  assert.ok(!found('lenox avenue', { address: '67 Malcolm X Boulevard', borough: 'Brooklyn' }))
+  // a direction is never an avenue, or another borough's numbered street that has none
+  assert.ok(!found('w 4th st', { address: '102 4 Avenue', borough: 'Manhattan' }))
+  assert.ok(!found('W 4th Street', { address: '405 4 Street', borough: 'Brooklyn' }))
+  // an owner's name is an address only if it reads as one, and never puts a building across the avenue
+  assert.ok(!found('335 E 11th St', { address: '335 West 11 Street', borough: 'Manhattan', owner_name: '335 EAST 11TH ST OWNERS CORP' }))
+  assert.ok(!found('e 180th st', { address: '180 East 88TH Street', owner_name: 'STREET 180 EAST LLC' }))
+  assert.ok(!found('7th avenue', { address: '264 East 7 Street', owner_name: '264 EAST 7TH OWNERS CORP' }))
+  assert.ok(!found('107 Avenue C', { address: '107 East 38 Street', owner_name: '107 38 OWNERS CORP' }), 'C is not Corp')
+  assert.ok(!found('69 7 Avenue', { address: '1867-1869 Adam C Powell Blvd', borough: 'Manhattan', owner_name: '1867-69 7 AVE HOUSING' }), 'an owner\'s 1867-69 is 1867-1869')
+  assert.ok(!found('10 West 10 Street', { address: '5-13 West 65 Street', owner_name: '10 WEST 66TH STREET CORPORATION' }), 'an owner\'s name in order')
+  assert.ok(!found('8693 Bay Pkwy', { address: '90 Wadsworth Avenue', borough: 'Manhattan', owner_name: '8693 BAY PARKWAY LLC' }), 'an LLC is not a corner co-op')
+  assert.ok(!found('272 3rd Street', { address: '272 3 Avenue', borough: 'Brooklyn', owner_name: '272 3RD OWNERS CORP' }), 'an owner named for the record itself')
+  // a glued direction, and East or West spelled out, are directions too
+  assert.ok(!found('401 W 84 St', { address: '401EAST 84 Street', borough: 'Manhattan' }))
+  assert.ok(!found('118 West 10th St', { address: '118 East 10 Street', owner_name: 'WEST VILLAGE LLC' }))
+  // the street's name is in the address, not the borough or the owner's name
+  assert.ok(!found('128 Manhattan Avenue', { address: '120-130 4 Avenue', borough: 'Manhattan' }))
+  assert.ok(!found('155 Warren Street', { address: '147-157 West 20 Street', owner_name: 'WARREN EQUITIES LLC' }))
+  assert.ok(!found('13 Avenue A', { address: '9-21 5 Avenue' }), 'Avenue A, not any A')
+  // ranges: not Queens's block-house numbers, not a span over 40, and never the other side
+  assert.ok(!found('26 38th Street', { address: '24-75 38 Street', borough: 'Queens' }))
+  assert.ok(!found('52 United Nations Plaza', { address: '50-825 United Nations Plaza' }))
+  assert.ok(!found('47 Plaza St West', { address: '44-53 West 62 Street', owner_name: 'LINCOLN PLAZA TENANTS CORP' }))
+  // an apartment typed after a comma is the apartment, not a postal city
+  assert.ok(!found('270 Broadway, PHAT', { address: '270 Broadway', unit: 'PHBT' }))
+  // two numbers first are an apartment and the house, not a range: "315 321" is not 315 Main
+  assert.ok(!found('315 321 Apt Corp', { address: '315 West End Avenue', owner_name: '315 APARTMENTS CORP' }))
+  // the same word twice in a query is two words of the owner's name
+  assert.ok(!found('10 West 10 Street', { address: '1 Main Street', owner_name: '10 WEST 66TH STREET CORPORATION' }))
+  // a borough named in the street ("Manhattan Avenue") is the street's, also for an owner's address
+  assert.ok(!found('128 Manhattan Avenue', { address: '200 East 64 Street', borough: 'Manhattan', owner_name: '128 PARK AVENUE OWNERS CORP' }))
+  // a designator's number is the apartment: "Unit 1" is not every record with a 1 in it
+  assert.ok(!found('Unit 1', { address: '1 Main Street', unit: '4B' }))
+  // an owner's two leading numbers are its house ("62 64" is 62-64), not a house and a street
+  assert.ok(!found('62 E 64th St', { address: '64 East 3 Street', owner_name: '62 64 EAST 3RD STREET CORP' }))
+  // a street's last word is not a postal city: Sutton Place South is not Sutton Place
+  assert.ok(!found('1 Sutton Place South, NY', { address: '1 Sutton Place', borough: 'Manhattan' }))
 })
 
 test('a pathological search stays cheap', () => {
@@ -703,9 +851,35 @@ test('the citywide denominator stays comparable with the roll it divides', () =>
   assert.equal(densest[0], 'Manhattan', `${densest[0]} is now the densest borough on the roll`)
 })
 
-// On the built roll. Before 2026-12-16, typing "950 Fifth Avenue" found 1 of that building's 9 rows.
-// The new rule must find all of them, and must never lose a row the old substring rule found.
-test('search on the real roll keeps every old match and finds a building typed with an ordinal', () => {
+// On the built roll. Every record must be found by its own address however it is typed, with its
+// apartment, pasted from a map with its city and ZIP, and by its owner's name as DOF writes it: a miss
+// reads as "not on the roll". One owner is named for an address across the avenue from its record
+// ("258-260 NORTH 10TH ST" owns 100 Central Park South #7A), and that one is not.
+test('search finds every record on the roll by its own address, apartment and owner', () => {
+  const file = new URL('../dist/properties.json', import.meta.url)
+  if (!existsSync(file)) return
+  const { records } = JSON.parse(readFileSync(file, 'utf8'))
+  /** @type {Record<string, (r: any) => string | undefined>} */
+  const phrasings = {
+    'its address': (r) => r.address,
+    'address Apt unit': (r) => r.unit && `${r.address} Apt ${r.unit}`,
+    'address #unit': (r) => r.unit && `${r.address} #${r.unit}`,
+    'Apt unit, address': (r) => r.unit && `Apt ${r.unit}, ${r.address}`,
+    'pasted': (r) => r.zip && `${r.address}${r.unit ? ' Apt ' + r.unit : ''}, ${r.borough === 'Manhattan' ? 'New York' : r.borough}, NY ${r.zip}`,
+    'address Borough': (r) => r.borough && `${r.address} ${r.unit ?? ''} ${r.borough}`,
+    'address ZIP': (r) => r.zip && `${r.address} ${r.zip}`,
+    'address, NY ZIP+4': (r) => r.zip && `${r.address}, NY ${r.zip}-0001`,
+    'owner': (r) => r.owner_name,
+  }
+  for (const [name, phrase] of Object.entries(phrasings)) {
+    const missed = records.filter((/** @type {any} */ r) => { const q = phrase(r); return q && !matchesSearch(searchHay(r), searchTokens(q)) })
+    assert.ok(missed.length <= (name === 'owner' ? 1 : 0), `${missed.length} records not found by ${name}: ${missed.slice(0, 5).map((/** @type {any} */ r) => phrase(r)).join(' | ')}`)
+  }
+})
+
+// Before 2026-12-16, typing "950 Fifth Avenue" found 1 of that building's 9 rows; later the old
+// substring rule listed 26 rows for it, among them 950 Park Avenue and 1020 Fifth.
+test('search on the real roll finds a building typed with an ordinal, and only it', () => {
   const file = new URL('../dist/properties.json', import.meta.url)
   if (!existsSync(file)) return
   const { records } = JSON.parse(readFileSync(file, 'utf8'))
@@ -714,7 +888,8 @@ test('search on the real roll keeps every old match and finds a building typed w
     const t = searchTokens(q)
     return new Set(rows.filter((/** @type {any} */ x) => matchesSearch(x.h, t)).map((/** @type {any} */ x) => x.id))
   }
-  for (const q of ['950 5 avenue', 'park avenue', 'east 63 street', '10021', 'llc', 'st johns place', 'brooklyn', 'r4', '1013']) {
+  // a search of plain words still finds every row the old substring rule found
+  for (const q of ['park avenue', '10021', 'llc', 'st johns place', 'brooklyn', 'r4', '1013']) {
     const words = q.split(/\s+/)
     const n = now(q)
     for (const x of rows) if (words.every((w) => x.h.hay.includes(w))) assert.ok(n.has(x.id), `"${q}" no longer finds ${x.id}`)
@@ -723,6 +898,7 @@ test('search on the real roll keeps every old match and finds a building typed w
   assert.ok(building.length > 1, '950 5 Avenue should be a co-op building row plus its apartments')
   const hits = now('950 Fifth Avenue')
   for (const x of building) assert.ok(hits.has(x.id), `"950 Fifth Avenue" misses ${x.id}`)
+  assert.equal(hits.size, building.length, '"950 Fifth Avenue" lists other buildings')
 })
 
 console.log(process.exitCode ? `\n${n} passed, some FAILED` : `${n} checks passed`)

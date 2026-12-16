@@ -366,25 +366,39 @@ a first visit. The printable property report is `@media print` plus `window.prin
 menu is a native `<details>`. Each of those is a dependency not taken for a feature the platform
 already ships.
 
-**Search is substring-over-tokens, not fuzzy-matching.** Every query token must appear in a
-precomputed lowercase haystack per record. An investigator typing a BBL or a street name wants exact
+**Search is substring-over-tokens, not fuzzy-matching.** Every query word must match a precomputed
+lowercase haystack per record. An investigator typing a BBL or a street name wants exact
 containment; edit-distance matching would surface plausible-looking wrong addresses, which in this
 context is worse than no result. What it does do is normalise spelling on both sides. DOF writes
-"950 5 Avenue", "East 63 Street", "Ft Washington Avenue", "St Johns Place" (Saint) and "Avenue Of The
-Amer" (Sixth Avenue, cut short), and now and then "Pkwy" or "5th". People type "Fifth Avenue",
-"E. 63rd St.", "St. John's Place" or a pasted "…, New York, NY 10003". So a token may also match the
-address in `addressKey` form, as a whole word, with an ordinal allowed only in the street name, never
-the house number ("Fifth Avenue" finds 950 5 Avenue, not 5 Park Avenue), and a lone E/W/N/S before a
-street number as that direction ("118 W 10th St" must not find 118 East 10 Street; a row whose DOF
-address has no direction is kept). In an address, designators ("Apt") and the postal city and state
-are ignored; a name is matched as typed. That is equivalence, not similarity. Every row the plain
-substring rule finds is still found, except a row on the other side of the avenue from a typed
-direction. Until
-2026-12-16, "950 Fifth Avenue" found 1 of that building's 9 rows. House numbers still match as digits
-anywhere in a row, as they always have, so "15 East 63rd Street" also lists 150 East 63 Street. The
+"950 5 Avenue", "East 63 Street", "Ft Washington Avenue", "St Johns Place" (Saint), "Mac Dougal
+Street", "Avenue Of The Amer" and "Frederick Douglass B" (cut off at 20 characters), Queens houses as
+block-house ("68-12"), and now and then "Pkwy", "5th", "132134" (for 132-134) or no direction at all
+("21 61ST Street"). People type "Fifth Avenue", "E. 63rd St.", "St. John's Place", "MacDougal", "One
+Sutton Place", "8th Avenue" for Harlem, "6812 110th St", "#2 42 Downing St", or a pasted "…, Forest
+Hills, NY 11375". So a word may also match the address in `addressKey` form, as a whole word, and
+numbers are held to their place. The house number (the first number that is not an apartment) must
+be DOF's, whole or inside its range on the same side ("15 East 63rd St" is not 150 East 63; "150
+Reade" is in 148-152); a street number is a whole word of the street's name ("Fifth Avenue" finds 950
+5 Avenue, not 5 Park Avenue; "East 63 Street" is not East 163); and the words of the street's name
+after a house number must be in the address, not the owner's name or the borough. A direction
+before a street number rules out every row that does not name it (the other side of the avenue, an
+avenue, another borough's numbered street); a Manhattan street DOF wrote without one answers to
+both. In an address, designators ("Apt"), the state, the country and a postal city (Manhattan's
+"New York", a Queens neighbourhood) are ignored; a name is matched as typed. A record also answers
+to its owner's name typed as DOF writes it, and to the address a co-op corporation is named for
+("229 E 7TH ST HDFC CORP" owns 107-109 Avenue C), never across the avenue; owner names match without
+DOF's periods, apostrophes or "&", in any order. The word still being typed may be the start of one
+("950 Fif", "350 E 6"), so a correct address never empties the list mid-word. That is equivalence, not
+similarity. The whole-roll check finds every record by its own address, with its apartment, pasted
+with its city and ZIP, and by its owner's name (one owner, named for an address across the avenue,
+is the exception). The matches the plain substring rule made by accident are gone: until
+2026-12-16, "950 Fifth Avenue" listed 26 rows, 9 of them that building. Known gaps: a bare
+"113 Avenue" reads as Queens's numbered avenue until its letter is typed; "10 West Street" also lists
+West 77th Street rows; a Queens block-house typed in full ("35-45 82 Street") also brings in houses 35
+and 45 elsewhere; DOF addresses with no house number are found by street only. The
 code is `searchTokens`, `searchHay` and `matchesSearch` in `normalize.mjs`, shared with the checks.
 
-**Testing is one file.** `scripts/check.mjs` — 54 assertions over normalisation, merging, the rules
+**Testing is one file.** `scripts/check.mjs` — 55 checks over normalisation, merging, the rules
 engine and the tax model, run with `node`, no framework. It covers the logic that would silently
 produce wrong journalism if it broke: the headline asymmetry (a $2M house is clear while a $1.1M
 condo is not), the guarantee that reordering `value_field_priority` changes the outcome, the

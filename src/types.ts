@@ -85,10 +85,14 @@ export interface Row extends PropertyRecord {
   flags: PolicyFlags
   tax: TaxEstimate
   type: 'condo' | 'coop' | 'home_1_3' | 'unknown'
-  /** Search haystacks from `searchHay` in normalize.mjs: text as typed, normalised address, unit key. */
+  /** Search haystacks from `searchHay` in normalize.mjs: text as typed, normalised address, unit key, house number, owner as an address and as written. */
   hay: string
   hayKey: string
   hayUnit: string
+  hayHouse: string
+  hayOwner: string
+  hayOwnerHouse: string
+  hayName: string
 }
 
 export interface Dataset {

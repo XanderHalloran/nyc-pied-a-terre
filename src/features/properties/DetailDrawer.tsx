@@ -10,7 +10,7 @@ import { KV, StatusBadge, TypeBadge, Dot } from '../../components/ui'
 const NOTES_KEY = 'nyc-pat-notes'
 
 // The search haystacks are internals, not part of the record.
-const NOT_DATA = new Set(['hay', 'hayKey', 'hayUnit'])
+const NOT_DATA = new Set(['hay', 'hayKey', 'hayUnit', 'hayHouse', 'hayOwner', 'hayOwnerHouse', 'hayName'])
 const downloadJson = (row: Row) =>
   import('../../lib/data').then((m) =>
     m.download(`property-${row.id.replace(/\W+/g, '_')}.json`, JSON.stringify(row, (k, v) => (NOT_DATA.has(k) ? undefined : v), 2), 'application/json'))
