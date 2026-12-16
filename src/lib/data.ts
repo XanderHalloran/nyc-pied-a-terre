@@ -2,7 +2,7 @@
 // beats anything with an index — no DuckDB, no SQLite, no worker. Re-measure past ~200k rows.
 
 import { evaluate, explainFlags, classify, estimateTax, explainTax, onCliff, deadlines, POLICY, aggregateBuildings } from './rules.mjs'
-import { toCsvRow, unitKey } from './normalize.mjs'
+import { toCsvRow, unitKey, searchHay, searchTokens, matchesSearch } from './normalize.mjs'
 import type { Dataset, PropertyRecord, Row, BuildingRow } from '../types'
 import { BANDS, type Filters } from '../state'
 
@@ -36,28 +36,20 @@ function decorate(r: PropertyRecord): Row {
     flags,
     tax: estimateTax(r, flags),
     type,
-    hay: [r.address, r.unit, r.borough, r.zip, r.neighborhood, r.bbl, r.bin, r.building_class, r.owner_name]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase(),
+    ...searchHay(r),
   }
 }
 
 // ------------------------------------------------------------------ filtering
 
-/** All query tokens must appear somewhere in the haystack. Cheap, predictable, no dep. */
-function matchesQuery(hay: string, tokens: string[]) {
-  for (const t of tokens) if (!hay.includes(t)) return false
-  return true
-}
-
 export function applyFilters(rows: Row[], f: Filters): Row[] {
-  const tokens = f.q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  // Every word must match, as typed or in DOF's spelling ("5th Ave" is "5 Avenue"): see normalize.mjs.
+  const tokens = searchTokens(f.q)
   const bands = BANDS.filter((b) => f.bands.includes(b.id))
   const bc = f.buildingClass.trim().toUpperCase()
 
   return rows.filter((r) => {
-    if (tokens.length && !matchesQuery(r.hay, tokens)) return false
+    if (tokens.length && !matchesSearch(r, tokens)) return false
     if (f.boroughs.length && !f.boroughs.includes(r.borough ?? '')) return false
     if (f.types.length && !f.types.includes(r.type)) return false
     if (f.status.length && !f.status.includes(r.flags.status)) return false

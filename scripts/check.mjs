@@ -6,7 +6,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync, readFileSync } from 'node:fs'
 import {
   normBorough, addressKey, addressKeyVariants, unitKey, extractUnit, normBBL, splitBBL,
-  normMoney, normZip, normBool, parseDelimited, toCsvRow, hash32,
+  normMoney, normZip, normBool, parseDelimited, toCsvRow, hash32, searchTokens, searchHay, matchesSearch,
 } from '../src/lib/normalize.mjs'
 import { buildRecords, finalise } from '../src/lib/canonical.mjs'
 import { POLICY, evaluate, explainFlags, classify, estimateTax, explainTax, onCliff, deadlines, typeFromBuildingClass, aggregateBuildings } from '../src/lib/rules.mjs'
@@ -56,6 +56,76 @@ test('unit designators are extracted, not invented', () => {
   assert.equal(extractUnit('740 Park Ave, Apt 12B'), '12B')
   assert.equal(extractUnit('15 CPW #PH2'), 'PH2')
   assert.equal(extractUnit('123 Main Street'), null)
+})
+
+// The search box. People type "Fifth Avenue", "E. 63rd St." or "Apt 4-B"; DOF writes "950 5 Avenue",
+// "East 63 Street" and unit "4B". A miss reads as "not on the roll", the good news, so these are the
+// phrasings that must find the property, and the near misses that must not.
+const found = (/** @type {string} */ q, /** @type {Record<string, string>} */ rec) => matchesSearch(searchHay(rec), searchTokens(q))
+
+test('search finds a DOF address however a person types it', () => {
+  const fifth = { address: '950 5 Avenue', unit: '10', borough: 'Manhattan', zip: '10028' }
+  for (const q of ['fifth avenue', 'FIFTH AVE', '950 Fifth Avenue', '950 5th Ave.', '950 5 avenue', '950 Fifth Ave Apt 10',
+    '950 Fifth Avenue #10', '950 Fifth Avenue, New York, NY 10028'])
+    assert.ok(found(q, fifth), q)
+  assert.ok(found('fifth avenue', { address: '950 5th Avenue' }), 'DOF sometimes keeps the suffix')
+  assert.ok(found('E. 63rd St.', { address: '350 East 63 Street' }))
+  assert.ok(found('350 E 63rd St', { address: '350 East 63 Street' }))
+  assert.ok(found('fort washington avenue', { address: '120 Ft Washington Avenue' }))
+  assert.ok(found('saint nicholas avenue', { address: '400 St Nicholas Avenue' }))
+  assert.ok(found('st. nicholas ave', { address: '400 St Nicholas Avenue' }))
+  assert.ok(found("St. Mark's Place", { address: '58 St Marks Place' }))
+  assert.ok(found('st marks place', { address: '58 Saint Marks Place' }), 'DOF spells Saint out on some rows')
+  assert.ok(found('plaza street west', { address: '11 Plaza St West' }), 'St before a direction is Street')
+  assert.ok(found('ocean pkwy', { address: '1000 Ocean Parkway' }))
+  assert.ok(found('ocean parkway', { address: '1000 Ocean Pkwy' }))
+  assert.ok(found('west washington place', { address: '80 West Washington Plce' }))
+  assert.ok(found('442 sixth avenue', { address: '442 Avenue Of The Amer' }))
+  assert.ok(found('avenue of the americas', { address: '442 Avenue Of The Amer' }))
+  assert.ok(found('73rd terrace', { address: '141-01 73 Terrace' }))
+  assert.ok(found('1 Main Street Apt 4-B', { address: '1 Main Street', unit: '4B' }))
+  assert.ok(found('ph', { address: '1 Main Street', unit: 'PH2' }), 'PH narrows to penthouses')
+  assert.ok(found('100 West 57 Street apt e', { address: '100 West 57 Street', unit: 'E' }))
+  assert.ok(found('john w smith', { address: '1 Main Street', owner_name: 'SMITH, JOHN W' }), 'an owner initial still matches')
+  assert.ok(found('100 New York Avenue', { address: '100 New York Avenue', borough: 'Brooklyn' }))
+  assert.ok(found('190 NY Ave', { address: '190 New York Avenue' }))
+  // DOF's address sometimes has no direction: dropped, glued on, or a corner co-op filed under its avenue
+  assert.ok(found('21 E 61st St', { address: '21 61ST Street', unit: '7A' }))
+  assert.ok(found('401 E 84 St', { address: '401EAST 84 Street', unit: '15B' }))
+  assert.ok(found('229 E 7th St', { address: '107-109 Avenue C', owner_name: '229 E 7TH ST HDFC CORP' }))
+  // an apartment letter typed after a space, as DOF itself writes some
+  assert.ok(found('395 Broadway 15 E', { address: '395 Broadway', unit: '15E' }))
+  assert.ok(found('24 Leonard St PH E', { address: '24 Leonard St', unit: 'PH E' }))
+  assert.ok(found('100 West 57 Street E 5', { address: '100 West 57 Street', unit: 'E5' }))
+  // a name is matched as typed: an initial may stand for a spelled-out middle name
+  assert.ok(found('Raymond W Keller', { address: '1 Main Street', owner_name: 'KELLER, RAYMOND WALTER III' }))
+})
+
+test('search never offers a different property for a typed address', () => {
+  // an ordinal is a street name, never a house number or part of one
+  assert.ok(!found('fifth avenue', { address: '5 Park Avenue' }))
+  assert.ok(!found('fifth avenue', { address: '1050 Park Avenue' }))
+  assert.ok(!found('east 63rd street', { address: '63 East 9 Street' }))
+  // a lone direction is that direction, not the same number on the other side of Fifth Avenue
+  assert.ok(!found('118 W 10th St', { address: '118 East 10 Street', borough: 'Manhattan', zip: '10003' }))
+  assert.ok(!found('144 N 8th St', { address: '144 South 8 Street', borough: 'Brooklyn' }))
+  assert.ok(!found('318 W 30th St', { address: '318 East 30 Street', owner_name: 'LEVINE, MARK W' }), 'an owner initial is not a direction')
+  // Saint is not Street
+  assert.ok(!found('193 john street', { address: '193 St Johns Place', borough: 'Brooklyn' }))
+  assert.ok(!found('saint', { address: '1 Main Street' }))
+  // a whole apartment, not part of one; "PH" filters rather than being ignored
+  assert.ok(!found('4-b', { address: '1 Main Street', unit: '14B' }))
+  assert.ok(!found('ph', { address: '1 Main Street', unit: '4B' }))
+  assert.ok(!found('100 New York Avenue', { address: '100 Main Avenue' }))
+  assert.ok(!found('190 NY Ave', { address: '190 Underhill Avenue' }))
+  assert.ok(!found('58 E 87th St', { address: '58 West 87 Street', unit: 'E' }), 'a direction, not apartment E')
+  // the words search adds to an address never match the middle of a typed name
+  assert.ok(!found('erica', { address: '442 Avenue Of The Amer' }))
+  assert.ok(!found('nyc apt llc', { address: '1 Main Street', owner_name: 'MAIN LLC' }), 'a name keeps every word')
+})
+
+test('a pathological search stays cheap', () => {
+  assert.ok(searchTokens('-'.repeat(50000) + 'a').every((t) => t.raw.length <= 256))
 })
 
 test('BBL round-trips from parts and back', () => {
@@ -631,6 +701,28 @@ test('the citywide denominator stays comparable with the roll it divides', () =>
   for (const r of records) if (r.borough) rollBy[r.borough] = (rollBy[r.borough] ?? 0) + 1
   const densest = Object.entries(rollBy).sort((a, b) => b[1] / by_borough[b[0]].total - a[1] / by_borough[a[0]].total)[0]
   assert.equal(densest[0], 'Manhattan', `${densest[0]} is now the densest borough on the roll`)
+})
+
+// On the built roll. Before 2026-12-16, typing "950 Fifth Avenue" found 1 of that building's 9 rows.
+// The new rule must find all of them, and must never lose a row the old substring rule found.
+test('search on the real roll keeps every old match and finds a building typed with an ordinal', () => {
+  const file = new URL('../dist/properties.json', import.meta.url)
+  if (!existsSync(file)) return
+  const { records } = JSON.parse(readFileSync(file, 'utf8'))
+  const rows = records.map((/** @type {any} */ r) => ({ id: r.id, address: r.address, h: searchHay(r) }))
+  const now = (/** @type {string} */ q) => {
+    const t = searchTokens(q)
+    return new Set(rows.filter((/** @type {any} */ x) => matchesSearch(x.h, t)).map((/** @type {any} */ x) => x.id))
+  }
+  for (const q of ['950 5 avenue', 'park avenue', 'east 63 street', '10021', 'llc', 'st johns place', 'brooklyn', 'r4', '1013']) {
+    const words = q.split(/\s+/)
+    const n = now(q)
+    for (const x of rows) if (words.every((w) => x.h.hay.includes(w))) assert.ok(n.has(x.id), `"${q}" no longer finds ${x.id}`)
+  }
+  const building = rows.filter((/** @type {any} */ x) => x.address === '950 5 Avenue')
+  assert.ok(building.length > 1, '950 5 Avenue should be a co-op building row plus its apartments')
+  const hits = now('950 Fifth Avenue')
+  for (const x of building) assert.ok(hits.has(x.id), `"950 Fifth Avenue" misses ${x.id}`)
 })
 
 console.log(process.exitCode ? `\n${n} passed, some FAILED` : `${n} checks passed`)

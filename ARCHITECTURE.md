@@ -369,9 +369,22 @@ already ships.
 **Search is substring-over-tokens, not fuzzy-matching.** Every query token must appear in a
 precomputed lowercase haystack per record. An investigator typing a BBL or a street name wants exact
 containment; edit-distance matching would surface plausible-looking wrong addresses, which in this
-context is worse than no result.
+context is worse than no result. What it does do is normalise spelling on both sides. DOF writes
+"950 5 Avenue", "East 63 Street", "Ft Washington Avenue", "St Johns Place" (Saint) and "Avenue Of The
+Amer" (Sixth Avenue, cut short), and now and then "Pkwy" or "5th". People type "Fifth Avenue",
+"E. 63rd St.", "St. John's Place" or a pasted "…, New York, NY 10003". So a token may also match the
+address in `addressKey` form, as a whole word, with an ordinal allowed only in the street name, never
+the house number ("Fifth Avenue" finds 950 5 Avenue, not 5 Park Avenue), and a lone E/W/N/S before a
+street number as that direction ("118 W 10th St" must not find 118 East 10 Street; a row whose DOF
+address has no direction is kept). In an address, designators ("Apt") and the postal city and state
+are ignored; a name is matched as typed. That is equivalence, not similarity. Every row the plain
+substring rule finds is still found, except a row on the other side of the avenue from a typed
+direction. Until
+2026-12-16, "950 Fifth Avenue" found 1 of that building's 9 rows. House numbers still match as digits
+anywhere in a row, as they always have, so "15 East 63rd Street" also lists 150 East 63 Street. The
+code is `searchTokens`, `searchHay` and `matchesSearch` in `normalize.mjs`, shared with the checks.
 
-**Testing is one file.** `scripts/check.mjs` — 44 assertions over normalisation, merging, the rules
+**Testing is one file.** `scripts/check.mjs` — 54 assertions over normalisation, merging, the rules
 engine and the tax model, run with `node`, no framework. It covers the logic that would silently
 produce wrong journalism if it broke: the headline asymmetry (a $2M house is clear while a $1.1M
 condo is not), the guarantee that reordering `value_field_priority` changes the outcome, the

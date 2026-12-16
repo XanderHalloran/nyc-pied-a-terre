@@ -59,7 +59,7 @@ npm run dev       # http://localhost:5180
 | `npm run assess` | Download DOF's FY2027 taxable assessed values and co-op apartment counts (optional) |
 | `npm run listings` | Index StreetEasy's address→listing crosswalk from `data/latest_listing.csv` (optional) |
 | `npm run universe` | Count every class 1 + 2 property in the city, the denominator for the citywide view (optional) |
-| `npm run check` | The test suite — 45 checks, no framework |
+| `npm run check` | The test suite — 54 checks, no framework |
 | `npm run build` | Typecheck + production build to `dist/` |
 | `npm run typecheck` | `tsc --noEmit` on its own (the `.mjs` modules are checked too, via JSDoc) |
 
