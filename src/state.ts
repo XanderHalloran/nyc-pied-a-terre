@@ -155,13 +155,13 @@ export function useUrlState() {
 export const BOOKMARKS: { label: string; note: string; simple?: boolean; filters: Partial<Filters> }[] = [
   {
     label: 'The $1M condo/co-op cohort',
-    note: 'Condos and co-ops caught by the reported $1M initial-phase threshold, the properties a $5M assumption would have missed.',
+    note: 'Condos and co-op apartments caught by DOF’s $1M threshold, the homes a $5M line would have missed.',
     simple: true,
     filters: { types: ['condo', 'coop'], buckets: ['condo_coop_initial'], bands: ['1m2m'] },
   },
   {
     label: 'Lower Manhattan condos over threshold',
-    note: 'Manhattan condos at or over the reported threshold.',
+    note: 'Manhattan condos at or over DOF’s threshold.',
     filters: { boroughs: ['Manhattan'], types: ['condo'], buckets: ['condo_coop_initial'] },
   },
   {
@@ -171,7 +171,7 @@ export const BOOKMARKS: { label: string; note: string; simple?: boolean; filters
   },
   {
     label: 'Co-ops and the billing problem',
-    note: 'Co-op units, where the charge may land on the corporation rather than the shareholder.',
+    note: 'Co-op apartments DOF itemised, plus every co-op building row. DOF bills the corporation for the whole development, not the shareholder.',
     simple: true,
     filters: { types: ['coop'], status: ['listed', 'inferred'] },
   },
@@ -189,7 +189,7 @@ export const BOOKMARKS: { label: string; note: string; simple?: boolean; filters
   },
   {
     label: 'Listed but under threshold',
-    note: 'On the published list yet below every threshold in the policy. Either the reported rule is wrong or the listing is.',
+    note: 'On the published list but not charged: mostly co-op building rows, which DOF lists whole while the surcharge applies per apartment.',
     filters: { status: ['listed'], buckets: ['below_threshold', 'unknown'] },
   },
   {

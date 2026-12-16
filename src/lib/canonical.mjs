@@ -42,6 +42,13 @@ export const FIELD_ALIASES = {
   exempt_total: ['exempt_total', 'curactextot', 'exempttot', 'exemption_total', 'exempt_value'],
   apartments: ['apartments', 'coop_apts', 'coop_units'],
   building_market_value: ['building_market_value'],
+  // DOF roll: RECTYPE 1 = the parcel, U = one co-op apartment. coop_parent marks a co-op parcel row,
+  // which is never charged itself; DOF itemises the apartments that may be (see fetch-nyc.mjs).
+  rectype: ['rectype'],
+  coop_parent: ['coop_parent'],
+  dof_units_listed: ['dof_units_listed'],
+  dof_units_over: ['dof_units_over'],
+  parcel_aptno: ['parcel_aptno'],
   building_assessed_value: ['building_assessed_value'],
   residential_units: ['residential_units', 'unitsres', 'units'],
   year_built: ['year_built', 'yrbuilt', 'yearbuilt'],
@@ -125,6 +132,11 @@ export function canonicalise(raw, file, rowNo) {
     exempt_total: normMoney(f.exempt_total),
     apartments: normMoney(f.apartments),
     building_market_value: normMoney(f.building_market_value),
+    rectype: String(f.rectype ?? '').trim().toUpperCase() || null,
+    coop_parent: normBool(f.coop_parent),
+    dof_units_listed: f.dof_units_listed == null || f.dof_units_listed === '' ? null : Number(f.dof_units_listed),
+    dof_units_over: f.dof_units_over == null || f.dof_units_over === '' ? null : Number(f.dof_units_over),
+    parcel_aptno: String(f.parcel_aptno ?? '').trim() || null,
     residential_units: normMoney(f.residential_units),
     year_built: normMoney(f.year_built),
     floors: normMoney(f.floors),
@@ -141,8 +153,12 @@ export function canonicalise(raw, file, rowNo) {
 }
 
 /** Dedup key: BBL+unit when we have a BBL, else normalised address+unit. */
+// A co-op parcel can hold several buildings (541 Broadway and 112 Mercer St share one BBL), and DOF
+// numbers apartments per building, so a DOF-itemised apartment (RECTYPE U) is told apart by address
+// too. Keyed on BBL+unit alone, 13 real apartments were merged into their namesakes next door.
 export const dedupeKey = (/** @type {any} */ r) =>
-  (r.bbl ? `bbl:${r.bbl}` : `adr:${addressKey(r.address, r.borough)}`) + `|${(r.unit ?? '').toUpperCase()}`
+  (r.bbl ? `bbl:${r.bbl}` : `adr:${addressKey(r.address, r.borough)}`) + `|${(r.unit ?? '').toUpperCase()}` +
+  (r.rectype === 'U' ? `|${addressKey(r.address, r.borough)}` : '')
 
 /** Later files fill gaps; a `true` list flag is sticky; provenance accumulates. */
 export function merge(/** @type {any} */ a, /** @type {any} */ b) {

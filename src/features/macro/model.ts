@@ -1,5 +1,5 @@
 import type { Row } from '../../types'
-import { POLICY, homesOnRow } from '../../lib/data'
+import { POLICY, homesOnRow, insideParent } from '../../lib/data'
 
 /**
  * The citywide picture, and the one place where this site models rather than reports.
@@ -44,15 +44,17 @@ export function macro(
     rows: 0, charged: 0, chargedHomes: 0, current: 0, currentCharged: 0, surcharge: 0,
   })
 
+  const covered = insideParent(rows)
   for (const r of rows) {
     const b = by.get(r.borough ?? 'Unknown') ?? blank(r.borough ?? 'Unknown')
     by.set(b.borough, b)
-    // A co-op row is a building. Counts stay in rows, because the citywide denominator is rows on
-    // the same DOF files; money is per apartment, because that is who pays it. Mixing the two is
-    // the single worst bug this dataset invites, so the two are named differently everywhere.
+    // Counts stay in rows, because the citywide denominator is rows on the same DOF files; money is
+    // per apartment, because that is who pays it. A co-op building row is never charged (its
+    // itemised apartments are), and its "pays now" already covers those apartments, so they are not
+    // added to it a second time.
     const homes = homesOnRow(r)
     b.rows++
-    b.current += (r.tax.current ?? 0) * homes
+    if (!covered(r)) b.current += (r.tax.current ?? 0) * homes
     if ((r.tax.surcharge ?? 0) > 0) {
       b.charged++
       b.chargedHomes += homes
@@ -85,16 +87,18 @@ export function macro(
     collected,
     /** What the city says it expects to raise, for the dial to be checked against. */
     expected: POLICY.tax_model.expected_revenue,
+    billed: POLICY.tax_model.billed.amount,
     /** Surcharge over what the charged properties already pay — the increase a payer would feel. */
     increaseGross: sum('currentCharged') > 0 ? gross / sum('currentCharged') : null,
   }
 }
 
 /** The exempt share implied by the city's own revenue estimate, which is the dial's default. */
+/** The share exempted that DOF's actual first bills imply (it was the city's estimate before November). */
 export function impliedExemptShare(gross: number) {
-  const expected = POLICY.tax_model.expected_revenue
-  if (!gross || gross <= expected) return 0
-  return 1 - expected / gross
+  const billed = POLICY.tax_model.billed.amount
+  if (!gross || gross <= billed) return 0
+  return 1 - billed / gross
 }
 
 /**
@@ -107,8 +111,8 @@ export const ASSUMPTIONS: { id: string; label: string; note: string; modelled: b
     label: 'A single exemption rate, applied evenly',
     modelled: true,
     note: 'The one modelled input. Primary residence is the deciding fact and appears in no public '
-      + 'dataset, so the share exempted is a dial rather than a measurement. It defaults to the rate '
-      + "implied by the city's own revenue estimate. Applying one rate evenly is certainly wrong in "
+      + 'dataset, so the share exempted per property is a dial rather than a measurement. It defaults to '
+      + "the rate implied by DOF's bills (about $574M as corrected, a preliminary count). Applying one rate evenly is certainly wrong in "
       + 'detail: a Manhattan pied-à-terre is likelier to stay charged than a Bronx co-op, so the '
       + 'borough split of what is collected is softer than the borough split of the gross.',
   },
@@ -121,29 +125,30 @@ export const ASSUMPTIONS: { id: string; label: string; note: string; modelled: b
   },
   {
     id: 'rates',
-    label: 'Surcharge rates are official; the existing-tax rates are FY2025',
+    label: `Surcharge rates are official; the existing-tax rates are ${POLICY.tax_model.existing.fiscal_year}`,
     modelled: false,
     note: "The surcharge rate table is DOF's published schedule, a flat percentage of the full "
-      + 'market value for the band. The existing bill uses FY2025 class tax rates against DOF\'s '
+      + `market value for the band. The existing bill uses ${POLICY.tax_model.existing.fiscal_year} class tax rates against DOF's `
       + 'FY2027 taxable values. The City Council sets new rates annually, so the "pays now" side '
       + 'will drift while the surcharge side does not.',
   },
   {
     id: 'coop-units',
-    label: 'Co-op rows are buildings, and only the money is divided',
+    label: 'Co-op buildings are never charged; DOF\'s listed apartments are',
     modelled: false,
-    note: 'DOF assesses a co-op as one parcel while the threshold and rate apply per apartment. '
-      + 'Property counts stay in roll rows, so they can be compared with the citywide denominator, '
-      + 'which is rows on the same files. Dollars are counted per apartment, because that is who '
-      + 'pays. The two numbers are deliberately not interchangeable.',
+    note: 'DOF lists every co-op building on the roll and, separately, each apartment that may be '
+      + 'subject (DOF\'s RECTYPE U rows). The threshold and rate apply per apartment, so only those '
+      + 'apartment rows carry the surcharge; DOF bills it to the co-op corporation. Property counts '
+      + 'stay in roll rows, so they can be compared with the citywide denominator, which is rows on '
+      + 'the same files. The two numbers are deliberately not interchangeable.',
   },
   {
     id: 'denominator',
     label: 'The denominator is rows on the same two DOF files',
     modelled: false,
     note: 'Both supplemental roll files are published as every class 1 and class 2 property, so the '
-      + 'share-of-city figure divides like by like. It is not a count of households, and a co-op '
-      + 'building counts once on both sides of the fraction.',
+      + 'share-of-city figure divides like by like. It is not a count of households: a co-op '
+      + 'building row counts once on each side, and so does each apartment DOF itemised.',
   },
   {
     id: 'static',

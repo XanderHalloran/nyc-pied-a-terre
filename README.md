@@ -4,7 +4,8 @@
 
 On 24 July 2026 the NYC Department of Finance published the supplemental market value roll for its
 new **Non-Primary Residence Property Surcharge** — the "pied-à-terre tax" — as two zip files
-totalling about 100 MB and a million rows. **31,541** properties in it meet the published criteria.
+totalling about 100 MB and a million rows. **24,218** homes and apartments in it are over the published
+value lines, alongside **7,340** co-op building rows that DOF lists whole but never charges.
 
 This turns that into something you can search: find an address, see which rate band it lands in,
 what the surcharge works out to next to the property tax already paid, and the routes out.
@@ -13,19 +14,22 @@ what the surcharge works out to next to the property tax already paid, and the r
 > to, those properties that may be subject to the surcharge". The surcharge is not owed if the home
 > is a primary residence — of the owner, a tenant, an immediate family member, a majority-interest
 > holder in an owning entity, or the sole beneficiary of a trust. No public record establishes those
-> relationships, so DOF settles it by application. **Deadline: 6 October 2026 (homes, condos and co-ops — DOF extended from the August dates).**
+> relationships, so DOF settles it by application. **The 2026-27 exemption window closed on 13 October 2026**
+> after three extensions. Bills are due **4 January 2027**, and NYC Tax Commission appeals run to **1 March
+> 2027** (condos, co-ops) and **15 March 2027** (houses). DOF billed about $574M across ~7,500 properties (Comptroller, preliminary).
 
 ---
 
 ## What the roll actually says
 
-| Property type | Count on the roll | Threshold | Surcharge rate |
+| Over the line | Count | Threshold | Surcharge rate |
 | --- | --- | --- | --- |
-| Condominium | 12,425 | DOF market value ≥ $1M | 4.0% / 5.25% / 6.5% |
-| Co-operative | 12,354 | DOF market value ≥ $1M | 4.0% / 5.25% / 6.5% |
-| 1–3 family home | 6,762 | DOF market value > $5M | 0.8% / 1.05% / 1.3% |
+| Condominium unit (class two) | 11,830 | DOF market value ≥ $1M | 4.0% / 5.25% / 6.5% |
+| Co-op apartment (itemised by DOF) | 5,586 | DOF market value ≥ $1M | 4.0% / 5.25% / 6.5% |
+| Class one: 1–3 family home or small condo | 6,802 | DOF market value ≥ $5M | 0.8% / 1.05% / 1.3% |
 
-The $1M line catches **3.6× more properties** than the $5M line. That asymmetry is the story.
+The $1M line catches **2.56× more homes** than the $5M line. That asymmetry is the story. Priced as if
+nobody were exempt the roll is worth **$1.70B a year**; DOF's bills came to about **$574M**.
 
 Two things about the rate table that are easy to get wrong, and that this tool gets right:
 
@@ -33,9 +37,10 @@ Two things about the rate table that are easy to get wrong, and that this tool g
    threshold. A condo at $2,999,999 pays 4% of the whole value; at $3,000,001 it pays 5.25% of the
    whole value — about **$52,000 more for one dollar of value**. Every property shows how far it is
    from the next band edge and what crossing it would cost.
-2. **DOF assesses a co-op as one parcel for the entire building.** A co-op row is a building, not a
-   home. The app never presents a building's value as a single apartment's — it shows the parcel
-   value, the apartment count and the per-apartment share, and says so in words.
+2. **DOF lists every co-op building as one row, and separately itemises the apartments that may be
+   subject** (its `RECTYPE` column: `1` = the parcel, `U` = one co-op apartment). A building row is
+   never charged; DOF's itemised apartments are, and DOF bills the co-op corporation. Until December
+   2026 this tool ignored `RECTYPE` and charged buildings as apartments; see Corrections in the app.
 
 ## Run it
 
@@ -90,24 +95,24 @@ clipping it. This is the layout a homeowner checking one address actually gets.
 
 ## What's in it
 
-**Map** — 31,541 points, clustered, coloured by property type, optional heatmap, borough outlines.
-19,056 sit on their exact parcel; the rest are placed on the correct block, because DOF does not map
+**Map** — 31,558 points, clustered, coloured by property type, optional heatmap, borough outlines.
+19,068 sit on their exact parcel; the rest are placed on the correct block, because DOF does not map
 condo unit lots individually. That distinction is disclosed per record, never hidden.
 
 **Per property** — the plain-English verdict, the rate band and what the surcharge works out to next
 to the existing tax bill, the application deadline with a countdown, every exemption route with the
 documents DOF asks for (never behind a disclosure — for most visitors it is the answer), and deep
-links to the city's own records (parcel record, ZoLa, OASIS, ACRIS deeds, HPD, Street View).
+links to the city's own records (parcel record, ZoLa, ACRIS deeds, HPD, Street View).
 
 **Rate cliffs** — because the rate is a flat percentage of the full value, the band edge just below
-a property is worth real money. **5,959 properties sit within 10% above one**, with **$324M a year**
+a property is worth real money. **5,736 properties sit within 10% above one**, with **$247M a year**
 between them riding on a revaluation; the tightest is over its line by a few hundred dollars. There
 is a filter for exactly that population, and each one shows what dropping below the edge would save.
 It is arithmetic on DOF's published table — not a claim that a reduction is achievable, which is the
 Tax Commission's call, and the wording says so.
 
-**Co-ops by surcharge** — co-op buildings ranked by the charge per apartment, with the caveat that a
-real co-op allocates by shares rather than per door.
+**Co-ops by surcharge** — co-op buildings ranked by the surcharge on the apartments DOF itemised in
+them, which DOF bills to the corporation for the whole development (677 buildings, 5,586 apartments).
 
 **Buildings** — one row per building with counts, totals and the surcharge that could land on a
 co-op corporation rather than an individual shareholder.
@@ -147,18 +152,18 @@ affidavit for exactly that. The engine treats it as a weak signal and says so, a
 to co-ops, where the corporation owns every unit by construction.
 
 `npm run assess` joins **DOF's Property Valuation and Assessment Data** (`8y4t-faws`, FY2027) on BBL.
-Unlike the sales file, condo unit lots are in it, so a plain BBL join matches **all 31,541 records**.
+Unlike the sales file, condo unit lots are in it, so a plain BBL join matches **all 31,558 records**.
 It supplies two things:
 
 - **`curtxbtot`** — the taxable assessed value a bill is actually computed on, replacing an estimate
   that overstated houses by a median 2.6×
-- **`coop_apts`** — DOF's own count of apartments in a co-op, which is the divisor the per-apartment
-  threshold test turns on. It agrees with PLUTO on 6,001 of 6,011 buildings; where they differ, DOF
-  wins and the record carries a note saying so.
+- **`coop_apts`** — DOF's own count of apartments in a co-op, used for a building row's
+  average-apartment figure (context only: the surcharge sits on DOF's itemised apartments). Where it
+  differs from PLUTO, or PLUTO has no count (an R9 lot), DOF wins and the record carries a note.
 
 `npm run sales` joins **DOF's Citywide Annualized Calendar Sales** (`w2pb-icbu`, also free, no key)
-to put the last recorded sale beside the value the surcharge is charged on. **23,737 of 31,541
-records match** — 12,359 on the exact tax lot, 11,378 on the building.
+to put the last recorded sale beside the value the surcharge is charged on. **23,751 of 31,558
+records match** — 12,372 on the exact tax lot, 11,379 on the building.
 
 The building fallback is not laziness. DOF files an apartment sale against the building's **base
 lot** while the roll carries the condo **unit lot**, so a BBL-only join matched 12 condos out of
@@ -169,9 +174,9 @@ What that comparison shows, across every matched record:
 
 | Type | With a recorded sale | Median sale ÷ DOF value |
 | --- | --- | --- |
-| Condominium | 11,184 | **2.81×** |
-| Co-operative | 10,887 | **2.95×** |
-| 1–3 family home | 1,537 | **0.83×** |
+| Condominium | 10,859 | **2.85×** |
+| Co-operative (vs DOF's average apartment in the building) | 6,049 | **3.20×** |
+| 1–3 family home | 1,536 | **0.83×** |
 
 This is **not** evidence the city is undervaluing anything. State law requires DOF to value condos
 and co-ops from comparable *rental* income rather than sale prices, which is precisely why those
@@ -182,15 +187,15 @@ for, or wired into, `value_field_priority`.
 
 `npm run listings` joins **StreetEasy's own address-to-listing crosswalk** — a 163,695-row export
 (`listing_id, address, unit, url`, one row per address) supplied directly by StreetEasy rather than
-scraped, kept at `data/latest_listing.csv`. **23,442 of 31,541 records match**, and the drawer's
+scraped, kept at `data/latest_listing.csv`. **23,456 of 31,558 records match**, and the drawer's
 StreetEasy link becomes the listing page itself instead of a search box.
 
 Two caveats are carried in the data rather than glossed over, because the export has no BBL, no
 borough and no ZIP — the street address is the only join there is:
 
-- **`listing_match`** — `unit` (553 records) means the apartment designator agreed too, so it is
-  this property. `building` (22,889) means only the address did: right for a co-op row, which *is*
-  the building, and a neighbouring apartment for a condo unit. The wording under the link says which.
+- **`listing_match`** — `unit` (507 records) means the apartment designator agreed too, so it is
+  this property. `building` (22,949) means only the address did: right for a co-op building row, and
+  a neighbouring apartment for a condo unit. The wording under the link says which.
 - **No borough in the export**, so a numbered street that repeats across boroughs can point at the
   wrong one. Nothing derived from it ever reaches `value_field_priority` — it stores an id, never a
   price, and an asking price is not DOF's market value.
@@ -201,15 +206,15 @@ number is the larger one — Queens house numbers count up from the block and ar
 
 `npm run universe` re-reads the two supplemental roll files **unfiltered** and counts them, which is
 the denominator behind the citywide view (`?view=macro`). Both files are published as every class 1
-and class 2 property, so the roll's 31,541 and the city's **959,710** are rows on the same files,
-counted the same way — a co-op building counts once on each side. **The roll is 3.29% of the city's
-class 1 and 2 property**, and almost nowhere near evenly: Manhattan 14.33%, Brooklyn 2.18%, Queens
-0.33%, Bronx 0.67%, Staten Island 0.04%.
+and class 2 property, so the roll's 31,558 rows and the city's **959,710** are rows on the same files,
+counted the same way — a co-op building row counts once on each side, and so does each apartment DOF
+itemised. **The roll is 3.29% of the city's class 1 and 2 property**, and almost nowhere near evenly:
+Manhattan 14.34%, Brooklyn 2.18%, Queens 0.33%, Bronx 0.67%, Staten Island 0.04%.
 
 That view is also the only place this project **models** rather than reports. The gross surcharge
-($2.90B a year, nobody exempt) and the property counts are arithmetic on published figures; what the
+($1.70B a year, nobody exempt) and the property counts are arithmetic on published figures; what the
 city actually collects depends on who claims an exemption, which no public dataset records. So the
-exempt share is a slider, defaulted to the rate implied by the city's own ~$500M estimate (**83%**),
+exempt share is a slider, defaulted to the rate implied by DOF's bills (~$574M as corrected, preliminary: **66%**),
 and all six assumptions — including the two that are genuinely arguable, a flat exemption rate across
 boroughs and nobody moving, selling or appealing — are listed in the view beside the numbers they
 produce.
@@ -237,15 +242,24 @@ punctuation-insensitively; teach it a new one by adding a string to `FIELD_ALIAS
   *unknown* and are never upgraded to "non-primary".
 - DOF market values for condos and co-ops are derived from comparable rental income and are
   typically well below what a unit would sell for.
-- Co-op rows are whole buildings. The per-apartment figures are the building value divided by the
-  apartment count from PLUTO — indicative, not DOF's own allocation. Any **citywide** total has to
-  multiply those rows back up, or a 10,914-apartment co-op counts as one flat; `homesOnRow()` in
-  `src/lib/data.ts` is the single place that happens, and `npm run check` fails if the gross leaves
-  the $2.5–3.5B band.
+- A co-op building row (`coop_parent`) is **never charged**: DOF itemises each apartment that may be
+  subject as its own `RECTYPE` U row, and only those carry the surcharge. A building row's average
+  apartment (building value ÷ DOF's apartment count) is shown as context only. "Pays now" totals
+  multiply a building row back up with `homesOnRow()` and skip the itemised apartments inside it
+  (`insideParent()`), or the building would be counted twice. `npm run check` fails if any building
+  row is charged or the gross leaves the $1.5–2.0B band.
 - Every total assumes **nobody is exempt**, because public data cannot show who lives where. Priced
-  that way the roll is worth about **$2.9B a year** against the city's own **~$500M** estimate — so
-  roughly five of every six dollars on it are expected to be exempted away. Which five is not
+  that way the roll is worth about **$1.70B a year**; DOF's bills came to about **$574M**
+  (preliminary) — so roughly two of every three dollars were exempted away. Which ones is not
   knowable from here, and the tool does not pretend otherwise.
+- **Data provenance (December 2026).** DOF re-issued both roll files without changing a value. Class 1
+  now lives at `.../downloads/pdf/rolling_sales/supplemental_roll_TC1_2027.zip` (2026-08-09, one owner
+  redacted); the old `tar/` address serves a broken 6-column Excel export, which `fetch-nyc.mjs` now
+  refuses. Class 2 was re-exported on 2026-12-08 (identical values; one unquoted comma, repaired). The
+  built dataset uses the 2026-08-09 class 1 file and the 2026-07-24 class 2 file: the December export
+  reorders apartments inside several multi-building co-op parcels, and record ids are positional
+  (`file#row`), so keeping the July order keeps every shared `?sel=` link on the same apartment.
+  Switch to a stable id (`bbl|unit|address`) before any re-pull that reorders rows.
 - The basemap and cluster-label glyphs come from public CDNs (CARTO, OpenMapTiles). Everything else
   runs offline.
 

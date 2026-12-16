@@ -59,15 +59,19 @@ function TaxModel({ rows }: { rows: Row[] }) {
       </table>
 
       <p className="small muted">
-        These totals assume <strong>nobody is exempt</strong>, because public data cannot show who lives where. The city's own
-        revenue estimate for the surcharge is around {money(m.expected_revenue)} a year. The gap between that and the figure
-        above is the share DOF expects to be exempted. On these numbers, roughly{' '}
-        {Math.max(1, Math.round(t.surcharge / m.expected_revenue) - 1)} out of every{' '}
-        {Math.max(2, Math.round(t.surcharge / m.expected_revenue))} dollars on the roll.
+        These totals assume <strong>nobody is exempt</strong>, because public data cannot show who lives where. DOF’s bills, as corrected,
+        came to about {money(m.billed.amount)} across {m.billed.properties.toLocaleString()} properties
+        ({m.billed.status}; {m.billed.source_label}), close to the city’s estimate of {money(m.expected_revenue)} a year.
+        The gap between that and the figure above is the exemptions: roughly{' '}
+        {Math.max(1, Math.round(t.surcharge / m.billed.amount) - 1)} out of every{' '}
+        {Math.max(2, Math.round(t.surcharge / m.billed.amount))} dollars on the roll. DOF’s first bills, before its 1 December corrections, came to about $563M on 7,489 properties.
       </p>
       <p className="small muted">
-        Co-op rows are whole buildings. DOF's threshold and rate band apply per unit, so a co-op is tested on its building
-        value divided by its apartment count. That is why large moderate-income co-ops, such as Co-op City at about $56,000 per apartment and Roosevelt Island at about $164,000, fall below the $1M line entirely despite nine-figure parcel values.
+        Every co-op building is on the roll as one row, but the threshold and rate band apply per apartment, and DOF lists
+        separately each apartment that may be subject (its RECTYPE U rows), with that apartment’s own value. So a building
+        row is never charged here; only DOF’s itemised apartments are. That is why large moderate-income co-ops, such as
+        Co-op City (about $56,000 per apartment on average) and Roosevelt Island (about $164,000), owe nothing despite
+        nine- and ten-figure parcel values: DOF listed none of their apartments.
       </p>
 
       <p className="small muted">
@@ -194,7 +198,11 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
       listed: listed.length,
       inferred: inferred.length,
       listedBelow: listed.filter((r) => r.flags.review.includes('listed_but_below')).length,
-      listedNoValue: listed.filter((r) => r.flags.value_used == null).length,
+      // A co-op building row with no average is not a missing valuation: it is never tested.
+      listedNoValue: listed.filter((r) => r.flags.value_used == null && !r.coop_parent).length,
+      coopBuildings: rows.filter((r) => r.coop_parent).length,
+      coopBuildingsWithUnits: rows.filter((r) => r.coop_parent && (r.dof_units_over ?? 0) > 0).length,
+      charged: rows.filter((r) => (r.tax.surcharge ?? 0) > 0).length,
       noOccupancy: rows.filter((r) => r.flags.affected && r.flags.occupancy === 'unknown').length,
       nearCutoff: rows.filter((r) => r.flags.near_cutoff).length,
       byRule: POLICY.thresholds.map((t) => {
@@ -209,12 +217,11 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
       byType: (['condo', 'coop', 'home_1_3', 'unknown'] as const).map((t) => ({
         type: t,
         total: rows.filter((r) => r.type === t).length,
-        affected: rows.filter((r) => r.type === t && r.flags.affected).length,
+        affected: rows.filter((r) => r.type === t && (r.tax.surcharge ?? 0) > 0).length,
       })),
     }
   }, [rows])
 
-  const affected = cmp.listed + cmp.inferred
   const reported = POLICY.provenance.reported_total_flagged
 
   return (
@@ -229,14 +236,21 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
       <div className="prose">
         <p>
           New York City has added a surcharge on homes that are <strong>not</strong> someone’s main residence. The
-          Department of Finance published a roll of properties that may be subject to it, {rows.length.toLocaleString()}{' '} of them, and this site is that roll, mapped and searchable, with the city’s published rate table applied to
-          each one.
+          Department of Finance published a roll of properties that may be subject to it, and this site is that roll,
+          mapped and searchable, with the city’s published rate table applied: {rows.length.toLocaleString()} rows, of
+          which {cmp.charged.toLocaleString()} are homes over the value lines and {cmp.coopBuildings.toLocaleString()} are
+          co-op buildings worth $1M or more as a whole. A co-op building is never charged itself: DOF lists the apartments
+          that may be subject separately.
         </p>
         <p>
           <strong>Being on the roll is not a bill.</strong> It is a list of properties whose ownership pattern or value
           made DOF look. If the home is a main residence, or one of the {POLICY.exemptions.length} exemption routes
-          applies, the surcharge is not owed, but the owner has to say so, by{' '}
-          {POLICY.deadlines.map((d) => `${new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })} (${d.label.toLowerCase()})`).join(' or ')}.
+          applies, the surcharge is not owed, but the owner had to say so: DOF’s application window for 2026-27 closed on{' '}
+          {new Date(POLICY.deadlines[0].date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })}.
+          Bills went out in November, due{' '}
+          {new Date(POLICY.bills.due + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })}, and
+          what remains is a challenge at the NYC Tax Commission, by{' '}
+          {POLICY.appeals.deadlines.map((d) => `${new Date(d.date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })} for Tax Class ${d.tax_class}`).join(' or ')}.
         </p>
         <p>
           Every figure here is computed, not asserted: the rules live in one file, and the detail panel for any property
@@ -248,7 +262,21 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
           with are not the questions the methodology answers, and they get first claim on the page. */}
       <Faq rows={rows} />
 
-      <h3>What the reported policy says</h3>
+      {POLICY.corrections?.length ? (
+        <>
+          <h3 id="corrections">Corrections</h3>
+          {POLICY.corrections.map((c) => (
+            <div key={c.date + c.title} className="prose small">
+              <p>
+                <strong>{new Date(c.date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })}: {c.title}.</strong>{' '}
+                {c.body}
+              </p>
+            </div>
+          ))}
+        </>
+      ) : null}
+
+      <h3>What DOF’s published rules say</h3>
       <p className="muted">{POLICY.provenance.basis}</p>
       <table className="grid">
         <thead>
@@ -272,13 +300,13 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
 
       <h3>What the loaded data actually flags</h3>
       <div className="stats" style={{ marginBottom: 10 }}>
-        <Stat label="Potentially affected" value={affected.toLocaleString()} />
+        <Stat label="Charged, before exemptions" value={cmp.charged.toLocaleString()} title="Homes over the value lines that DOF's rate table charges; co-op building rows are never charged" />
         <Stat label="On city list" value={cmp.listed.toLocaleString()} />
         <Stat label="Inferred only" value={cmp.inferred.toLocaleString()} title="Meets a threshold but is not on a published list in the loaded data" />
-        <Stat label="Listed but below" value={cmp.listedBelow.toLocaleString()} title="On the city list yet under every threshold in the policy" />
+        <Stat label="Co-op building rows" value={cmp.coopBuildings.toLocaleString()} title="DOF lists every co-op building whole; the building row is never charged, its itemised apartments are" />
         <Stat label="Occupancy unknown" value={cmp.noOccupancy.toLocaleString()} />
         <Stat label="Near a cutoff" value={cmp.nearCutoff.toLocaleString()} />
-        <Stat label="Reported citywide" value={`${POLICY.provenance.reported_total_qualifier} ${reported.toLocaleString()}`} title="Press-reported size of the initial roll" />
+        <Stat label="Bloomberg’s reported roll size" value={`${POLICY.provenance.reported_total_qualifier} ${reported.toLocaleString()}`} title="It counts co-op building rows too; about 24,200 homes are over the lines" />
       </div>
 
       <h3>Law vs. data: where they disagree</h3>
@@ -296,6 +324,12 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
             </tr>
           ))}
           <tr style={{ cursor: 'default' }}>
+            <td className="muted">Co-op building rows (DOF lists every co-op building; never charged)</td>
+            <td className="num">{cmp.coopBuildings.toLocaleString()}</td>
+            <td className="num">{cmp.coopBuildings.toLocaleString()}</td>
+            <td className="num">0</td>
+          </tr>
+          <tr style={{ cursor: 'default' }}>
             <td className="muted">On the city list, below every threshold</td>
             <td className="num">{cmp.listedBelow.toLocaleString()}</td>
             <td className="num">{cmp.listedBelow.toLocaleString()}</td>
@@ -310,16 +344,16 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
         </tbody>
       </table>
       <p className="small muted" style={{ marginTop: 6 }}>
-        Every row in the last two groups is a lead: the city included a property that the reported rule set,
-        applied to the loaded valuation field, does not explain. That is either a wrong reported threshold,
-        the wrong valuation field, or a listing worth asking about.
+        Co-op building rows are explained by the rule itself: DOF lists every co-op building, and itemises the
+        apartments that may be subject in {cmp.coopBuildingsWithUnits.toLocaleString()} of them. Any row in the last two
+        groups would be a lead: a property the published rules, applied to DOF’s valuation, do not explain.
       </p>
 
       <TaxModel rows={rows} />
 
       <h3>By property type</h3>
       <table className="grid">
-        <thead><tr><th>Type</th><th className="num">Records</th><th className="num">Potentially affected</th><th className="num">Share</th></tr></thead>
+        <thead><tr><th>Type</th><th className="num">Records</th><th className="num">Charged</th><th className="num">Share</th></tr></thead>
         <tbody>
           {cmp.byType.map((t) => (
             <tr key={t.type} style={{ cursor: 'default' }}>
@@ -369,7 +403,7 @@ export default function Methodology({ meta, rows, onClose }: { meta: Dataset['me
 
       <h3>Dataset provenance</h3>
       <p className="small muted">
-        Generated {meta.generated_at.slice(0, 19).replace('T', ' ')} under policy <code>{meta.policy_version}</code> from{' '}
+        Generated {meta.generated_at.slice(0, 19).replace('T', ' ')} UTC under policy <code>{meta.policy_version}</code> from{' '}
         {meta.sources.map((s) => s.file).join(', ') || 'no source files'}.
       </p>
       <p className="small muted">

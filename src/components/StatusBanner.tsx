@@ -20,7 +20,7 @@ export default function StatusBanner() {
     setOpen(false)
   }
 
-  const asOf = new Date(u.as_of + 'T12:00:00').toLocaleDateString('en-US', {
+  const asOf = new Date(u.as_of + 'T12:00:00').toLocaleDateString('en-GB', {
     month: 'short', day: 'numeric', year: 'numeric',
   })
 
@@ -29,7 +29,7 @@ export default function StatusBanner() {
       <div className="update-banner-in">
         <span className="update-tag">Update · {asOf}</span>
         <strong>{u.headline}.</strong>{' '}
-        <span>{u.body}</span>{' '}
+        <span className="update-banner-body">{u.body}</span>{' '}
         <a href={u.source_url} target="_blank" rel="noreferrer">{u.source_label} ↗</a>
       </div>
       <button type="button" className="ghost small" onClick={dismiss} aria-label="Dismiss update">

@@ -10,23 +10,43 @@ export function nextDeadline() {
   return { dl, due, days: Math.ceil((due.getTime() - Date.now()) / 86_400_000) }
 }
 
+// Ordered by what is still open: the exemption window closed on 13 October 2026, so the Tax
+// Commission leads and the DOF page is for billing and the narrow corrected-bill window.
 const OFFICIAL = [
   {
+    href: 'https://www.nyc.gov/site/taxcommission/forms/surcharge-appeal.page',
+    label: 'Challenge the value or a denied exemption',
+    note: `NYC Tax Commission, form ${POLICY.appeals.form}, by 1 March 2027 (condos, co-ops) or 15 March (houses)`,
+  },
+  {
     href: 'https://www.nyc.gov/site/finance/property/non-primary-residence-surcharge.page',
-    label: 'Apply for an exemption at DOF',
-    note: 'the official page, forms and affidavits',
+    label: 'DOF surcharge page',
+    note: 'billing, determinations, and the rules for 2026-27',
   },
   {
     href: 'https://www.nyc.gov/site/finance/property/property-surcharge-eligiblity-tool.page',
     label: 'DOF eligibility guide',
-    note: 'check whether you may be exempt before you file',
-  },
-  {
-    href: 'https://www.nyc.gov/site/taxcommission/forms/surcharge-appeal.page',
-    label: 'Challenge the value',
-    note: 'NYC Tax Commission surcharge appeal',
+    note: 'who qualifies for an exemption, and with what documents',
   },
 ]
+
+// Only until the narrow corrected-bill window shuts; after that it would be one more dead link.
+if (new Date(POLICY.corrected_bill_window.date + 'T23:59:59').getTime() > Date.now())
+  OFFICIAL.push(
+    {
+      href: POLICY.corrected_bill_window.source_url,
+      label: 'Sent a corrected bill on 1 December?',
+      note: 'DOF e-filing for homes and condos: apply or reapply for an exemption until 4 January 2027',
+    },
+    {
+      href: POLICY.corrected_bill_window.coop_url,
+      label: 'A co-op shareholder with a corrected bill?',
+      note: 'DOF’s co-op e-filing: apply or reapply until 4 January 2027',
+    },
+  )
+
+const day = (iso: string, year = true) =>
+  new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(year ? { year: 'numeric' } : {}) })
 
 interface Props {
   rows: Row[]
@@ -44,9 +64,10 @@ export default function Landing({ rows, onSearch, onPick, onAbout }: Props) {
   const t = useMemo(() => taxTotals(rows), [rows])
   const { dl, days } = nextDeadline()
   const entries = BOOKMARKS.filter((b) => b.simple).slice(0, 3)
-  // The city's own revenue estimate, against a roll priced as if nobody claims an exemption.
-  const expected = POLICY.tax_model.expected_revenue
-  const ratio = Math.max(2, Math.round(t.surcharge / expected))
+  // DOF's actual first bills against the roll priced as if nobody were exempt. Until November this
+  // compared the gross with the city's ~$500M estimate; real billing now answers the question.
+  const billed = POLICY.tax_model.billed
+  const ratio = Math.max(2, Math.round(t.surcharge / billed.amount))
 
   return (
     <main className="landing">
@@ -54,12 +75,19 @@ export default function Landing({ rows, onSearch, onPick, onAbout }: Props) {
         {/* Deliberately not .mono — tabular figures give the thousands comma a full character
             width, and "31 , 541" at 28px reads as a typo. */}
         <h1 className="display">
-          {rows.length.toLocaleString()} New York properties are on the city’s new pied-à-terre roll.
+          {t.charged.toLocaleString()} New York homes are valued over the city’s pied‑à‑terre lines.
         </h1>
         <p className="lede">
-          The Department of Finance published it on 24 July 2026: every home the city may charge a surcharge on for not
-          being someone’s main residence, with the value it will be charged against.{' '}
-          {days > 0 && <>Owners have <strong>{days} days</strong> left to claim an exemption ({dl.label.toLowerCase()} close first).</>}
+          The Department of Finance published its roll on 24 July 2026, with the value each home is charged against.{' '}
+          {days > 0
+            ? <>Owners have <strong>{days} days</strong> left to claim an exemption ({dl.label.toLowerCase()} close first).</>
+            : <>
+                Owners had until {day(dl.date)} to show a home is someone’s main residence. About{' '}
+                {billed.exempted.toLocaleString()} were exempted and roughly {(Math.round(billed.properties / 100) * 100).toLocaleString()} properties
+                were billed, on the bill due <strong>{day(POLICY.bills.due)}</strong>. What remains is a challenge at the NYC Tax
+                Commission, by {day(POLICY.appeals.deadlines.find((d) => d.tax_class === '2')!.date, false)} for condos and co-ops or{' '}
+                {day(POLICY.appeals.deadlines.find((d) => d.tax_class === '1')!.date)} for houses.
+              </>}
         </p>
 
         <form
@@ -76,7 +104,7 @@ export default function Landing({ rows, onSearch, onPick, onAbout }: Props) {
           <button type="submit" className="primary">Check an address</button>
         </form>
         <div className="hint">
-          <span>Condominium and co-op apartments are listed individually. Not finding an address is the good outcome.</span>
+          <span>Condominium and co-op apartments are listed individually, and so are co-op buildings. Not finding an address is the good outcome.</span>
           {/* The other half of the audience has no address in mind — give them the door, not a hint. */}
           <button onClick={() => onPick({})}>No address in mind? Explore the map →</button>
         </div>
@@ -92,12 +120,13 @@ export default function Landing({ rows, onSearch, onPick, onAbout }: Props) {
         </div>
 
         <div className="finding">
-          <h3>{ratio - 1} of every {ratio} dollars on this roll will never be collected</h3>
+          <h3>About {ratio - 1} of every {ratio} dollars on this roll were exempted away</h3>
           <p>
             Priced as though nobody is exempt, the roll is worth <strong className="mono">{money(t.surcharge)}</strong> a
-            year. The city’s own revenue estimate is about <span className="mono">{money(expected)}</span>. The gap is the
-            share DOF expects to be exempted, and public data cannot show who lives where, so no one can name which
-            dollars they are.
+            year. DOF’s bills, as corrected, came to about <span className="mono">{money(billed.amount)}</span> across{' '}
+            {billed.properties.toLocaleString()} properties ({billed.status}), close to the city’s own estimate of{' '}
+            <span className="mono">{money(POLICY.tax_model.expected_revenue)}</span>. The gap is the exemptions. Public data
+            cannot show who lives where, so no one can name which dollars they are.
           </p>
           <button className="link" onClick={onAbout}>How that figure is built →</button>
         </div>

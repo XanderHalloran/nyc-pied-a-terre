@@ -94,12 +94,19 @@ if (existsSync(ASSESS)) {
     const a = r.bbl ? assess[r.bbl] : null
     if (!a) continue
 
-    // DOF's own apartment count beats PLUTO's residential-unit count: it is the divisor the
-    // per-apartment threshold test turns on, and DOF is the one applying that test.
-    if (a.coop_apts && r.apartments != null && a.coop_apts !== r.apartments) {
-      r.notes = [...(r.notes ?? []), `apartment count ${r.apartments} (PLUTO) replaced with ${a.coop_apts} (DOF assessment roll)`]
-      r.apartments = a.coop_apts
-      if (r.building_market_value) r.market_value = Math.round(r.building_market_value / a.coop_apts)
+    // DOF's own apartment count beats PLUTO's residential-unit count. It divides a co-op building
+    // row's value into an average apartment (context only) and its taxable value into a share. A
+    // co-op parcel with no PLUTO count (an R9 lot is a condo unit lot, which PLUTO does not carry)
+    // takes DOF's count outright. Two London Terrace R9 lots carry coop_apts = 1 on the assessment
+    // roll while DOF itemised 319 and 361 apartments in them, so DOF's itemised count is the fallback.
+    const dofApts = a.coop_apts >= 2 ? a.coop_apts : r.coop_parent && (r.dof_units_listed ?? 0) >= 2 ? r.dof_units_listed : 0
+    const dofSource = a.coop_apts >= 2 ? 'DOF assessment roll' : 'apartments DOF itemised'
+    if (dofApts && (r.apartments != null || r.coop_parent) && dofApts !== r.apartments) {
+      r.notes = [...(r.notes ?? []), r.apartments == null
+        ? `apartment count ${dofApts} from the ${dofSource} (PLUTO has none for this lot)`
+        : `apartment count ${r.apartments} (PLUTO) replaced with ${dofApts} (${dofSource})`]
+      r.apartments = dofApts
+      if (r.building_market_value) r.market_value = Math.round(r.building_market_value / dofApts)
       apts++
     }
 
@@ -109,17 +116,17 @@ if (existsSync(ASSESS)) {
       // individual apartment rows alike. Handing each of them the parcel's taxable value put the
       // whole building's tax bill on one apartment and tripled the citywide total.
       //
-      // `a.coop_apts >= 2` is DOF's own statement that this lot is a co-op building, so it is the
-      // signal used rather than anything inferred from building class.
+      // `a.coop_apts >= 2` is DOF's own statement that this lot is a co-op building. A DOF-itemised
+      // apartment (RECTYPE U) or a co-op parcel row says the same even where that count is wrong.
       let taxable = a.taxable
       let exempt = a.exempt ?? 0
-      if (a.coop_apts >= 2) {
+      if (a.coop_apts >= 2 || r.rectype === 'U' || r.coop_parent) {
         // A building row is already presented per apartment, so take the average. A unit row is one
         // specific apartment, so take its share of the parcel by DOF's own market values — closer
         // than an average, and it degrades to the average when the market figures are unusable.
         const share = r.building_market_value == null && a.market > 0 && r.market_value > 0
           ? Math.min(1, r.market_value / a.market)
-          : 1 / a.coop_apts
+          : 1 / Math.max(1, r.apartments ?? a.coop_apts ?? 1)
         taxable *= share
         exempt *= share
       }

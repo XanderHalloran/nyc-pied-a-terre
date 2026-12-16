@@ -112,7 +112,7 @@ export default function App() {
   const filtered = useMemo(() => (onlyFavs ? all.filter((r) => favs.includes(r.id)) : all), [all, onlyFavs, favs])
   const byId = useMemo(() => new Map((rows ?? []).map((r) => [r.id, r])), [rows])
   const buildingRows = useMemo(() => buildings(filtered), [filtered])
-  const coopCount = useMemo(() => coopLeaderboard(filtered).ranked.length, [filtered])
+  const coopCount = useMemo(() => coopLeaderboard(filtered, rows ?? []).ranked.length, [filtered, rows])
   const boroughNames = useMemo(
     () => [...new Set((rows ?? []).map((r) => r.borough).filter(Boolean) as string[])].sort(),
     [rows],
@@ -212,7 +212,9 @@ export default function App() {
           <>
             <strong>Being on the list is not a bill.</strong>
             <span className="grow">
-              The surcharge is not owed if the home is someone’s main residence, but the city asks owners to apply.
+              {days > 0
+                ? 'The surcharge is not owed if the home is someone’s main residence, but the city asks owners to apply.'
+                : 'The surcharge is not owed on a main residence, but owners had to apply; for 2026-27 that window has closed.'}
             </span>
           </>
         )}
@@ -221,11 +223,14 @@ export default function App() {
             {days} day{days === 1 ? '' : 's'} left to apply
           </span>
         ) : (
-          // The exemption window is shut but the Tax Commission window runs to March 2027, so the
-          // banner shifts rather than going quiet. Dates come from policy.appeals.
-          <span className="due" title="NYC Tax Commission surcharge appeal deadline">
-            Exemption window closed. Appeals open until{' '}
-            {new Date(POLICY.appeals.deadlines[0].date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+          // The exemption window is shut but bills and the Tax Commission window are live, so the
+          // strip shifts rather than going quiet. Dates come from policy.bills and policy.appeals.
+          <span className="due" title={POLICY.bills.note}>
+            {new Date(POLICY.bills.due + 'T12:00:00').getTime() > Date.now()
+              ? <>Bills due {new Date(POLICY.bills.due + 'T12:00:00').toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric' })} · </>
+              : null}
+            Tax Commission appeals until{' '}
+            {new Date(POLICY.appeals.deadlines[0].date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}
           </span>
         )}
         <span className="dim" style={{ fontSize: 12 }}>Roll as published 24 July 2026</span>
@@ -302,7 +307,7 @@ export default function App() {
               aria-controls="table-pane"
               aria-selected={tab === 'coops'}
               onClick={() => setTab('coops')}
-              title="Co-op buildings ranked by the surcharge per apartment"
+              title="Co-op buildings ranked by the surcharge on their DOF-itemised apartments"
             >
               Co-ops<span className="hide-sm"> by surcharge</span> <span className="mono dim">{coopCount.toLocaleString()}</span>
             </button>
@@ -347,7 +352,7 @@ export default function App() {
             {tab === 'properties' ? (
               <PropertyTable rows={filtered} query={filters.q} selected={selected} onSelect={setSelected} compare={compare} onToggleCompare={toggleCompare} expert={expert} favs={favs} onToggleFav={onFav} />
             ) : tab === 'coops' ? (
-              <CoopLeaderboard rows={filtered} onOpen={setSelected} />
+              <CoopLeaderboard rows={filtered} all={rows ?? []} onOpen={setSelected} />
             ) : (
               <BuildingTable buildings={buildingRows} rows={filtered} onOpen={setSelected} />
             )}

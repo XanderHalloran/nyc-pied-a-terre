@@ -83,6 +83,19 @@ export function classify(rec, policy = POLICY) {
 }
 
 /**
+ * Which rule set a record is taxed under. Tax Law § 1351 puts ALL class one property, 1-3 family
+ * homes AND condominiums of three stories or fewer (tax class 1A/1C), under the $5M line and the
+ * 0.8-1.3% schedule; the $1M line and 4-6.5% are for class two condominium and co-op units. So a
+ * class-1 condo is shown as a condo but taxed as class one, which is also how DOF bills it.
+ * @param {Record<string, any>} rec
+ * @param {{type: PropertyType}} cls
+ * @returns {PropertyType}
+ */
+export function ruleType(rec, cls) {
+  return cls.type !== 'unknown' && String(rec.tax_class ?? '').trim().startsWith('1') ? 'home_1_3' : cls.type
+}
+
+/**
  * First non-null valuation in the policy's priority order.
  * @param {Record<string, any>} rec
  * @param {typeof POLICY} [policy]
@@ -183,12 +196,20 @@ function run(rec, policy, verbose) {
         (alternatives.length ? `. Other values on this record: ${alternatives.map((x) => `${x.field}=${fmt(x.value)}`).join(', ')}` : ''),
     inputs: field ? [field] : [],
   })
-  if (value == null) review.push('missing_value')
+  // A co-op parcel row is never tested, so a missing average is not a missing valuation.
+  if (value == null && normBool(rec.coop_parent) !== true) review.push('missing_value')
+
+  // A co-op PARCEL row is never tested or charged: the threshold applies per apartment, and DOF
+  // itemises the apartments that may be subject as their own rows (RECTYPE U). Testing the parcel,
+  // or an average of it, is how whole buildings used to be billed as if they were one apartment.
+  const coopParent = normBool(rec.coop_parent) === true
+  if (coopParent) review.push('coop_building')
 
   // Which thresholds could apply? A known type picks exactly one; an unknown type is tested
   // against all of them and reported as ambiguous.
-  const candidates = policy.thresholds.filter((t) =>
-    cls.type === 'unknown' ? true : t.applies_to.includes(cls.type))
+  const rt = ruleType(rec, cls)
+  const candidates = coopParent ? [] : policy.thresholds.filter((t) =>
+    rt === 'unknown' ? true : t.applies_to.includes(rt))
 
   /** @type {(typeof policy.thresholds)[number]|null} */ let matched = null
   let overAny = false
@@ -202,7 +223,13 @@ function run(rec, policy, verbose) {
       inputs: field ? [field, ...cls.inputs] : cls.inputs,
     })
   }
-  if (verbose && !candidates.length)
+  if (verbose && coopParent)
+    checks.push({
+      id: 'threshold:coop_parcel', label: 'Co-op building row', passed: false,
+      detail: `this row is the co-op parcel (DOF RECTYPE 1), not an apartment. DOF lists each apartment that may be subject as its own row${rec.dof_units_listed ? `: ${rec.dof_units_listed} listed here, ${rec.dof_units_over ?? 0} at or over $1,000,000` : ', and listed none in this building'}. The parcel row itself is never charged.`,
+      inputs: ['coop_parent', 'dof_units_listed', 'dof_units_over'],
+    })
+  else if (verbose && !candidates.length)
     checks.push({ id: 'threshold:none', label: 'Applicable threshold', passed: null, detail: 'no threshold in the policy applies to this property type', inputs: [] })
 
   // Near a threshold, or near a rate-band edge — both matter, because the rate applies to the
@@ -210,9 +237,9 @@ function run(rec, policy, verbose) {
   const pct = policy.near_threshold_pct
   const edges = [
     ...candidates.map((t) => t.min_value),
-    ...policy.tax_model.surcharge.bands.filter((b) => b.applies_to.includes(cls.type)).map((b) => b.min),
+    ...policy.tax_model.surcharge.bands.filter((b) => b.applies_to.includes(rt)).map((b) => b.min),
   ]
-  const near_cutoff = value != null && edges.some((e) => Math.abs(value - e) <= e * pct)
+  const near_cutoff = !coopParent && value != null && edges.some((e) => Math.abs(value - e) <= e * pct)
   if (near_cutoff) review.push('near_cutoff')
 
   const occ = occupancyEvidence(rec, policy)
@@ -233,7 +260,9 @@ function run(rec, policy, verbose) {
   })
 
   const affected = listed || overAny
-  if (listed && !overAny && value != null) review.push('listed_but_below')
+  // A co-op building row is not "below" anything: it is never tested. Calling it an anomaly told
+  // readers 7,340 building rows were unexplained when the rule explains every one of them.
+  if (listed && !overAny && value != null && !coopParent) review.push('listed_but_below')
   if (rec.geocode_source && !['point', 'geosearch', 'block'].includes(rec.geocode_source)) review.push('weak_geocode')
 
   /** @type {PolicyFlags['confidence']} */
@@ -249,14 +278,14 @@ function run(rec, policy, verbose) {
     rule_id: matched?.id ?? null,
     rule_label: matched?.label ?? null,
     threshold: matched?.min_value ?? null,
-    bucket: matched?.id ?? (value == null || cls.type === 'unknown' ? 'unknown' : 'below_threshold'),
+    bucket: matched?.id ?? (coopParent ? 'below_threshold' : value == null || cls.type === 'unknown' ? 'unknown' : 'below_threshold'),
     value_used: value,
     value_field: field,
     near_cutoff,
     occupancy: occ.occupancy,
     review,
     checks,
-    explain: verbose ? explain({ listed, overAny, affected, cls, value, field, matched, near_cutoff, occ, policy, candidates }) : '',
+    explain: verbose ? explain({ listed, overAny, affected, cls, value, field, matched, near_cutoff, occ, policy, candidates, coopParent, rec }) : '',
   }
 }
 
@@ -267,9 +296,18 @@ function run(rec, policy, verbose) {
  * @returns {string}
  */
 function explain(ctx) {
-  const { affected, listed, overAny, cls, value, field, matched, near_cutoff, occ, policy, candidates } = ctx
+  const { affected, listed, overAny, cls, value, field, matched, near_cutoff, occ, policy, candidates, coopParent, rec } = ctx
   const t = policy.type_labels[cls.type]
   /** @type {string[]} */ const s = []
+
+  if (coopParent) {
+    const n = rec.dof_units_listed ?? 0, over = rec.dof_units_over ?? 0
+    s.push('This is a co-op building row (DOF RECTYPE 1): DOF lists every co-op building on the roll, and it is never tested or charged itself.')
+    s.push(n
+      ? `DOF itemises the apartments that may be subject as their own rows: ${n} here, ${over} of them valued at $1,000,000 or more. Those apartments carry the surcharge, billed to the co-op corporation.`
+      : 'DOF also itemises each apartment that may be subject, and it itemised none in this building, so no surcharge applies here.')
+    return s.join(' ')
+  }
 
   if (!affected) {
     s.push(`This property does NOT appear affected under the loaded rule set. It reads as ${t.toLowerCase()}`)
@@ -350,7 +388,7 @@ function nextBandEdge(value, type, policy) {
 }
 
 /**
- * What the owner pays now, what the reported policy would add, and the ratio between them.
+ * What the owner pays now, what DOF's published schedule adds, and the ratio between them.
  *
  * The existing-tax half is real arithmetic on NYC's published formula. The surcharge half is a
  * MODEL — no rate schedule was reported — and everything it returns is labelled as such.
@@ -412,19 +450,19 @@ function runTax(rec, flags, policy, verbose) {
 
   // ---- what the surcharge adds, on DOF's published schedule
   const value = flags.value_used
-  // A property under its own threshold is never charged, whatever the band table says. The two
-  // are not redundant: the home threshold is "more than $5,000,000" (`gt`) while the first home
-  // band starts AT $5,000,000, so a home valued at exactly $5M would otherwise be handed a band
-  // and a bill while its own bucket read `below_threshold`. No record on the current roll is
-  // valued at exactly $5M — the fetch filter excludes it — so this guards a latent disagreement
-  // rather than fixing a live one, and it keeps the two halves of the engine from drifting apart.
+  // A property under its own threshold is never charged, whatever the band table says. The two are
+  // not redundant: if a threshold comparator and the first band's edge ever disagree (the home line
+  // was "more than $5,000,000" until December 2026, while the first band starts AT $5M), a value on
+  // the edge would be handed a band while its own bucket read `below_threshold`. The statute now
+  // aligns them (Tax Law § 1350: "equal to or greater than"), so this guards a latent disagreement.
   const overOwnThreshold = flags.bucket !== 'below_threshold'
-  const band = value != null && flags.affected && overOwnThreshold ? surchargeBand(value, cls.type, policy) : null
+  const rt = ruleType(rec, cls)
+  const band = value != null && flags.affected && overOwnThreshold ? surchargeBand(value, rt, policy) : null
   const surcharge = band != null && value != null ? value * band.rate : null
   const chargeable = surcharge != null
 
-  const edge = value != null ? nextBandEdge(value, cls.type, policy) : null
-  const nextBand = edge != null ? surchargeBand(edge, cls.type, policy) : null
+  const edge = value != null ? nextBandEdge(value, rt, policy) : null
+  const nextBand = edge != null ? surchargeBand(edge, rt, policy) : null
   const cliff = nextBand != null && value != null ? value * nextBand.rate - (surcharge ?? 0) : null
 
   // The rate applies to the FULL value, so the edge BELOW a property is a cliff too — and that one
@@ -435,13 +473,15 @@ function runTax(rec, flags, policy, verbose) {
   const appeal_drop = value != null && floor_edge != null ? value - floor_edge + 1 : null
   const below = floor_edge != null
     ? policy.tax_model.surcharge.bands.find(
-        (b) => b.applies_to.includes(cls.type) && floor_edge - 1 >= b.min && (b.max == null || floor_edge - 1 < b.max))
+        (b) => b.applies_to.includes(rt) && floor_edge - 1 >= b.min && (b.max == null || floor_edge - 1 < b.max))
     : null
   const appeal_saving = surcharge != null && floor_edge != null
     ? surcharge - (below ? (floor_edge - 1) * below.rate : 0)
     : null
 
-  const surcharge_formula = !verbose ? '' : !flags.affected
+  const surcharge_formula = !verbose ? '' : normBool(rec.coop_parent) === true
+    ? `a co-op building row is never charged itself: the surcharge applies per apartment, and DOF itemises the apartments that may be subject (${rec.dof_units_listed ?? 0} here, ${rec.dof_units_over ?? 0} at or over $1,000,000) as their own rows`
+    : !flags.affected
     ? 'not on the roll and below every threshold, so no surcharge'
     : value == null
       ? 'on the roll, but with no DOF market value on this record the surcharge cannot be computed'
@@ -523,10 +563,13 @@ export function onCliff(tax, value, within = 0.1) {
 
 /**
  * Roll a set of records up to buildings. Shared by the buildings table and its CSV export.
- * @param {{building_key: string, address: string, borough: string|null, bbl: string|null, property_type?: string, flags: PolicyFlags, tax?: TaxEstimate}[]} records
+ * @param {{building_key: string, address: string, borough: string|null, bbl: string|null, property_type?: string, flags: PolicyFlags, tax?: TaxEstimate, coop_parent?: boolean|null, apartments?: number|null, rectype?: string|null}[]} records
  */
 export function aggregateBuildings(records) {
   /** @type {Map<string, any>} */ const m = new Map()
+  // "Pays now" counts a co-op building row as the whole building (its per-apartment tax times its
+  // apartments) and skips the itemised apartments inside it, the same rule as taxTotals.
+  const parents = new Set(records.filter((r) => r.coop_parent).map((r) => `${r.building_key}|${r.bbl}`))
   for (const r of records) {
     let b = m.get(r.building_key)
     if (!b) {
@@ -539,7 +582,8 @@ export function aggregateBuildings(records) {
       m.set(r.building_key, b)
     }
     b.units++
-    b.total_current_tax += r.tax?.current ?? 0
+    const homes = r.coop_parent && (r.apartments ?? 0) >= 2 ? /** @type {number} */ (r.apartments) : 1
+    if (!(r.rectype === 'U' && parents.has(`${r.building_key}|${r.bbl}`))) b.total_current_tax += (r.tax?.current ?? 0) * homes
     b.total_surcharge += r.tax?.surcharge ?? 0
     if (r.flags.status === 'listed') b.listed++
     if (r.flags.status === 'inferred') b.inferred++

@@ -39,10 +39,19 @@ export interface PropertyRecord {
   geocode_source: 'point' | 'block' | null
   building_key: string
   units_in_building: number
-  /** Co-op rows are whole buildings: how many apartments DOF is assessing as one parcel. */
+  /** Co-op building rows: how many apartments DOF is assessing as one parcel. */
   apartments?: number | null
-  /** For a co-op building row, DOF’s value for the whole parcel (market_value is per apartment). */
+  /** For a co-op building row, DOF’s value for the whole parcel (market_value is the average apartment). */
   building_market_value?: number | null
+  /** DOF's RECTYPE: '1' = the parcel, 'U' = one co-op apartment DOF itemised. */
+  rectype?: string | null
+  /** A co-op parcel (building) row. Never charged: its itemised apartments carry the surcharge. */
+  coop_parent?: boolean | null
+  /** On a co-op building row: apartments DOF itemised in it, and how many are at or over $1M. */
+  dof_units_listed?: number | null
+  dof_units_over?: number | null
+  /** The APTNO DOF printed on a co-op parcel row. Not an apartment: kept only so nothing is hidden. */
+  parcel_aptno?: string | null
 
   // Last recorded sale, joined by `npm run sales`. Deliberately NOT named `sale_price` — that
   // field is a valuation input, and nothing here may ever reach policy.value_field_priority.

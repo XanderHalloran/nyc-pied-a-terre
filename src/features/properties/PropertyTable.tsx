@@ -176,9 +176,12 @@ export default function PropertyTable({ rows, query, selected, onSelect, compare
               {show('borough') && <td className="muted">{r.borough ?? '—'}</td>}
               <td className={sm('type') || undefined}>
                 <Dot type={r.type} />
-                <span className="small">{r.type === 'home_1_3' ? 'house' : r.type === 'coop' ? 'co-op' : r.type}</span>
+                <span className="small">{r.coop_parent ? 'co-op building' : r.type === 'home_1_3' ? 'house' : r.type === 'coop' ? 'co-op' : r.type}</span>
               </td>
-              <td className="num">{money(r.flags.value_used)}</td>
+              <td className="num" title={r.coop_parent ? 'Average apartment: the building’s DOF value over its apartment count. A co-op building row is never charged.' : undefined}>
+                {r.coop_parent && r.flags.value_used != null ? <span className="dim small">avg </span> : null}
+                {money(r.flags.value_used)}
+              </td>
               <td className={sm('status') || undefined}><StatusBadge status={r.flags.status} plain={!expert} /></td>
               {show('taxNow') && <td className="num muted">{money(r.tax.current)}</td>}
               <td className="num" style={r.tax.surcharge ? { color: 'var(--danger)' } : undefined}>

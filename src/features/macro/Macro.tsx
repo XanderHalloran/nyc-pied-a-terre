@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Dataset, Row } from '../../types'
-import { money, moneyFull, pct, share, BOROUGH_COLOR, BOROUGH_ORDER } from '../../lib/data'
+import { money, moneyFull, pct, share, BOROUGH_COLOR, BOROUGH_ORDER, POLICY } from '../../lib/data'
 import { Modal, Stat } from '../../components/ui'
 import Sankey, { type SankeyNode, type SankeyLink } from './Sankey'
 import { macro, impliedExemptShare, ASSUMPTIONS } from './model'
@@ -35,15 +35,15 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
         <strong>Two of these numbers are published and one is a model.</strong> The property counts and the
         gross surcharge are arithmetic on DOF's own files. What the city actually <em>collects</em> depends on
         who claims an exemption, which no public dataset records — so that part is a dial, set by default to
-        the rate implied by the city's own revenue estimate. Every assumption is listed at the bottom.
+        the rate implied by DOF's actual bills. Every assumption is listed at the bottom.
       </div>
 
       <div className="stats" style={{ marginBottom: 14 }}>
         <Stat label="Class 1 + 2 properties citywide" value={m.universe ? n(m.universe) : '—'} title="Every row on the two DOF supplemental roll files, which are published as all class 1 and class 2 property" />
         <Stat label="On the surcharge roll" value={`${n(m.rows)}${m.share ? ` · ${(m.share * 100).toFixed(2)}%` : ''}`} />
         <Stat label="Charged, after the thresholds" value={n(m.charged)} title="Roll rows where the published rate table produces a surcharge above zero" />
-        <Stat label="Surcharge if nobody is exempt" value={money(m.gross)} title="DOF's published rate on DOF's market value, every charged property, co-op buildings counted per apartment" />
-        <Stat label="These properties pay now" value={money(m.currentCharged)} title="FY2027 taxable assessed value × FY2025 class rate, charged properties only" />
+        <Stat label="Surcharge if nobody is exempt" value={money(m.gross)} title="DOF's published rate on DOF's market value, every charged property; co-op apartments as DOF itemised them" />
+        <Stat label="These properties pay now" value={money(m.currentCharged)} title={`FY2027 taxable assessed value × ${POLICY.tax_model.existing.fiscal_year} class rate, charged properties only`} />
         <Stat label="Increase, gross" value={m.increaseGross ? pct(m.increaseGross) : '—'} />
       </div>
 
@@ -63,17 +63,18 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
         nodes={[
           ...ordered.map((b): SankeyNode => ({ id: b.borough, label: b.borough, col: 0, color: BOROUGH_COLOR[b.borough] })),
           { id: 'charged', label: 'Charged', col: 1, color: 'var(--danger)' },
-          { id: 'under', label: 'Under every threshold', col: 1, color: 'var(--fg-3)' },
+          { id: 'under', label: 'Co-op building rows', col: 1, color: 'var(--fg-3)' },
         ]}
         links={ordered.flatMap((b): SankeyLink[] => [
           { from: b.borough, to: 'charged', value: b.charged, title: `${b.borough} → charged: ${n(b.charged)} rows` },
-          { from: b.borough, to: 'under', value: b.rows - b.charged, title: `${b.borough} → under every threshold: ${n(b.rows - b.charged)} rows` },
+          { from: b.borough, to: 'under', value: b.rows - b.charged, title: `${b.borough} → not charged: ${n(b.rows - b.charged)} rows` },
         ])}
       />
       <p className="small muted">
-        {n(m.underLine)} rows on the roll are charged nothing — almost all of them co-op buildings whose value
-        per apartment falls under the $1M line. Being listed and being billed are not the same event, and this
-        is the width of the difference.
+        {n(m.underLine)} rows on the roll are charged nothing: co-op building rows, which DOF lists whole but never
+        charges, because the surcharge applies per apartment. The apartments DOF itemised in{' '}
+        {n(rows.filter((r) => r.coop_parent && (r.dof_units_over ?? 0) > 0).length)} of those buildings are counted in
+        Charged. Being listed and being billed are not the same event, and this is the width of the difference.
       </p>
 
       <h3>Stage 3 — where the money lands, in dollars a year</h3>
@@ -91,7 +92,7 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
         />
         <span className="mono" style={{ minWidth: 48 }}>{exemptPct}%</span>
         <button className="small" onClick={() => setExemptPct(implied)} disabled={exemptPct === implied}>
-          Reset to the city's estimate ({implied}%)
+          Reset to DOF’s bills ({implied}%)
         </button>
       </div>
       <Sankey
@@ -115,9 +116,10 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
         ]}
       />
       <p className="small muted">
-        At the city's own implied rate, <strong>{money(m.collected)}</strong> of a <strong>{money(m.gross)}</strong>{' '}
-        gross survives — the city's published estimate is about {money(m.expected)} a year. The gap is not an
-        error in either number: it is the exemption, and it is the largest single quantity on this page.
+        At about the rate DOF’s bills imply, <strong>{money(m.collected)}</strong> of a <strong>{money(m.gross)}</strong>{' '}
+        gross survives: DOF billed about {money(m.billed)} (as corrected to 4 December, a preliminary count), against the city’s
+        estimate of about {money(m.expected)} a year. The gap is not an error in either number: it is the
+        exemption, and it is the largest single quantity on this page.
         Manhattan carries {mn && m.gross ? share(mn.surcharge / m.gross) : '—'} of the gross on{' '}
         {mn && m.charged ? share(mn.charged / m.charged) : '—'} of the charged rows, because the rate rises
         with value and the value is there.
@@ -136,7 +138,6 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
               <th className="num">On the roll</th>
               <th className="num">Share of borough</th>
               <th className="num">Charged</th>
-              <th className="num">Homes charged</th>
               <th className="num">Pays now</th>
               <th className="num">Surcharge, gross</th>
               <th className="num">Increase</th>
@@ -154,7 +155,6 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
                 <td className="num">{n(b.rows)}</td>
                 <td className="num">{b.universe ? `${((b.rows / b.universe) * 100).toFixed(2)}%` : '—'}</td>
                 <td className="num">{n(b.charged)}</td>
-                <td className="num">{n(b.chargedHomes)}</td>
                 <td className="num">{money(b.currentCharged)}</td>
                 <td className="num">{money(b.surcharge)}</td>
                 <td className="num">{b.currentCharged ? pct(b.surcharge / b.currentCharged) : '—'}</td>
@@ -167,7 +167,6 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
               <td className="num">{n(m.rows)}</td>
               <td className="num">{m.share ? `${(m.share * 100).toFixed(2)}%` : '—'}</td>
               <td className="num">{n(m.charged)}</td>
-              <td className="num">{n(m.chargedHomes)}</td>
               <td className="num">{money(m.currentCharged)}</td>
               <td className="num">{money(m.gross)}</td>
               <td className="num">{m.increaseGross ? pct(m.increaseGross) : '—'}</td>
@@ -176,11 +175,6 @@ export default function Macro({ meta, rows, onClose }: { meta: Dataset['meta']; 
           </tbody>
         </table>
       </div>
-      <p className="small muted">
-        “Homes charged” is the row count expanded by DOF's apartment count, so a charged co-op building counts
-        once as a row and once per apartment in the money. {n(m.charged)} charged rows are{' '}
-        {n(m.chargedHomes)} homes.
-      </p>
 
       <h3>What is assumed</h3>
       <table className="grid">

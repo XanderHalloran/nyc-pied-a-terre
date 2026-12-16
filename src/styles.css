@@ -720,3 +720,9 @@ details.menu > summary:hover { border-color: var(--line-2); color: var(--fg); }
   .report .foot { margin-top: 16pt; padding-top: 6pt; border-top: .5pt solid #bbb; font-size: 8.5pt; color: #555; }
   a { color: #000; text-decoration: none; }
 }
+
+/* On a phone the update body ran to ten lines and left the results pane ~70px tall. The headline and
+   the source link are enough there; the FAQ carries the detail. */
+@media (max-width: 720px) {
+  .update-banner-body { display: none; }
+}

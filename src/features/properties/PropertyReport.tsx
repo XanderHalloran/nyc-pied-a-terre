@@ -33,11 +33,14 @@ export default function PropertyReport({ row }: { row: Row }) {
 
       {row.flags.affected && t.surcharge != null ? (
         <div className="headline">
-          {moneyFull(coop ? coop.perApartmentSurcharge : t.surcharge)} / year
+          {moneyFull(t.surcharge)} / year
+          <small>{`${((t.rate ?? 0) * 100).toFixed(2)}% of DOF’s ${moneyFull(row.flags.value_used)} market value`}</small>
+        </div>
+      ) : coop ? (
+        <div className="headline" style={{ fontSize: '14pt' }}>
+          Co-op building: not charged itself
           <small>
-            {coop
-              ? `per apartment · ${moneyFull(t.surcharge * coop.apartments)} across the ${coop.apartments}-apartment building`
-              : `${((t.rate ?? 0) * 100).toFixed(2)}% of DOF’s ${moneyFull(row.flags.value_used)} market value`}
+            DOF lists each apartment that may be subject separately: {coop.unitsListed} listed here, {coop.unitsOver} at or over $1,000,000.
           </small>
         </div>
       ) : (
@@ -66,7 +69,7 @@ export default function PropertyReport({ row }: { row: Row }) {
           </tbody></table>
           <p style={{ fontSize: '9pt', color: '#555', marginTop: '4pt' }}>
             {mk.statutory
-              ? 'State law requires DOF to value condominiums and co-operatives from comparable rental income rather than sale prices, so a sale well above DOF’s figure is expected and is not evidence of undervaluation. The surcharge is charged on DOF’s figure. Source: NYC DOF Citywide Annualized Calendar Sales.'
+              ? `State law requires DOF to value condominiums and co-operatives from comparable rental income rather than sale prices, so a sale well above DOF’s figure is expected and is not evidence of undervaluation.${row.coop_parent ? '' : ' The surcharge is charged on DOF’s figure.'} Source: NYC DOF Citywide Annualized Calendar Sales.`
               : 'DOF values 1–3 family homes toward sale value, so these two figures are comparable. Source: NYC DOF Citywide Annualized Calendar Sales.'}
           </p>
         </>
@@ -76,13 +79,15 @@ export default function PropertyReport({ row }: { row: Row }) {
       <table><tbody>
         <Row_ k="DOF market value" v={moneyFull(coop ? coop.buildingValue : row.flags.value_used)} />
         {coop && <Row_ k="Apartments in the building" v={coop.apartments} />}
-        {coop && <Row_ k="Value per apartment" v={moneyFull(coop.perApartment)} />}
+        {coop && <Row_ k="Average apartment (context only)" v={moneyFull(coop.perApartment)} />}
+        {coop && <Row_ k="Apartments DOF itemised / at or over $1M" v={`${coop.unitsListed} / ${coop.unitsOver}`} />}
         <Row_ k="Threshold that applies" v={moneyFull(row.flags.threshold)} />
         <Row_ k="Rate band" v={t.band} />
         <Row_ k="Rate on the full value" v={t.rate != null ? `${(t.rate * 100).toFixed(2)}%` : null} />
         <Row_ k="Surcharge" v={t.surcharge != null ? `${moneyFull(t.surcharge)} / yr` : null} />
-        <Row_ k="Existing property tax (estimated)" v={t.current != null ? `${moneyFull(t.current)} / yr` : null} />
-        <Row_ k="Combined" v={t.total != null ? `${moneyFull(t.total)} / yr` : null} />
+        <Row_ k={coop ? 'Existing property tax, average apartment (estimated)' : 'Existing property tax (estimated)'} v={t.current != null ? `${moneyFull(t.current)} / yr` : null} />
+        {coop && coop.apartments && t.current != null && <Row_ k="Existing property tax, whole building (estimated)" v={`${moneyFull(t.current * coop.apartments)} / yr`} />}
+        {!coop && <Row_ k="Combined" v={t.total != null ? `${moneyFull(t.total)} / yr` : null} />}
       </tbody></table>
       <p style={{ fontSize: '9pt', color: '#555', marginTop: '4pt' }}>{t.surcharge_formula}</p>
 
@@ -103,16 +108,21 @@ export default function PropertyReport({ row }: { row: Row }) {
           <table><tbody>
             <Row_
               k={`Exemption application, ${dl.label.toLowerCase()}`}
-              v={`${due.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}${dd.exemption.open ? ` · ${dd.exemption.days} days left` : ' · passed'}`}
+              v={`${due.toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })}${dd.exemption.open ? ` · ${dd.exemption.days} days left` : ' · passed'}`}
             />
             <Row_
-              k={`Tax Commission appeal, ${dd.appeal.label}`}
-              v={`${new Date(dd.appeal.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}${dd.appeal.open ? ` · ${dd.appeal.days} days left` : ' · passed'}`}
+              k="Surcharge bill due (DOF: pay by the due date even if appealing)"
+              v={new Date(POLICY.bills.due + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })}
+            />
+            <Row_
+              k={`Tax Commission appeal (form ${POLICY.appeals.form}), Tax Class ${dd.appeal.tax_class}`}
+              v={`${new Date(dd.appeal.date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })}${dd.appeal.open ? ` · ${dd.appeal.days} days left` : ' · passed'}`}
             />
           </tbody></table>
           <p style={{ fontSize: '9pt', color: '#555', marginTop: '4pt' }}>
-            {dl.note} The Tax Commission hears both grounds: that DOF’s market value is too high, and that the
-            property is a primary residence. {POLICY.appeals.dof_first_note} Source: {POLICY.appeals.citation}
+            {dl.note} {dd.phase !== 'exemption' && new Date(POLICY.corrected_bill_window.date + 'T23:59:59').getTime() > Date.now() && POLICY.corrected_bill_window.note} The Tax Commission hears both
+            grounds: that DOF’s market value is too high, and that the property is a primary residence.{' '}
+            {POLICY.appeals.dof_first_note} {POLICY.bills.note} Source: {POLICY.appeals.citation}
           </p>
 
           <h2>Exemption routes</h2>
@@ -122,6 +132,13 @@ export default function PropertyReport({ row }: { row: Row }) {
           </ul>
           <p style={{ fontSize: '9.5pt', color: '#444' }}>{POLICY.exemption_documents_note}</p>
         </>
+      ) : coop ? (
+        <div className="box">
+          <strong>A co-op building row is never charged itself.</strong>{' '}
+          {coop.unitsOver > 0
+            ? `DOF lists ${coop.unitsOver} of this building’s apartments at or over $1,000,000. Where one of them is not a shareholder’s primary residence, DOF bills its surcharge to the co-op corporation on the property tax bill due ${new Date(POLICY.bills.due + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}, and the law requires the corporation to collect it from that apartment’s shareholder. Tax Commission challenges (form ${POLICY.appeals.form}) close ${new Date(POLICY.appeals.deadlines.find((d) => d.tax_class === '2')!.date + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+            : 'DOF itemised no apartment in this building at or over $1,000,000, so there is no surcharge here, no deadline to meet and nothing to apply for.'}
+        </div>
       ) : (
         <div className="box">
           <strong>No surcharge is computed for this property.</strong> It appears on DOF’s published roll, which
@@ -132,7 +149,7 @@ export default function PropertyReport({ row }: { row: Row }) {
 
       <h2>Where to go</h2>
       <ul>
-        <li>Apply for an exemption: nyc.gov/npsurcharge</li>
+        <li>DOF surcharge page (billing, determinations): nyc.gov/npsurcharge</li>
         <li>Eligibility guide: nyc.gov/site/finance/property/property-surcharge-eligiblity-tool.page</li>
         <li>Challenge the value: nyc.gov/site/taxcommission/forms/surcharge-appeal.page</li>
         {row.bbl && <li>City parcel record: propertyinformationportal.nyc.gov/parcels/parcel/{row.bbl}</li>}

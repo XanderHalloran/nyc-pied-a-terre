@@ -1,9 +1,9 @@
 {
-  "version": "2026-09-03.deadline-extension",
+  "version": "2026-12-15.bills-and-coop-rectype",
   "title": "NYC Non-Primary Residence Property Surcharge: official rules",
   "provenance": {
     "status": "official",
-    "basis": "Rules, thresholds and rates below are taken from the NYC Department of Finance's own surcharge page (nyc.gov/npsurcharge). The property list is DOF's supplemental market value roll, published 2026-07-24. This is the city's data, not an estimate of it.",
+    "basis": "Rules, thresholds and rates below are taken from the NYC Department of Finance's own surcharge page (nyc.gov/npsurcharge). The property list is DOF's supplemental market value roll, published 2026-07-24 and re-issued by DOF on 2026-08-09 (class 1: one owner name redacted) and 2026-12-08 (class 2: the same values, re-exported). This is the city's data, not an estimate of it.",
     "reported_total_flagged": 31000,
     "reported_total_qualifier": "more than",
     "sources": [
@@ -34,6 +34,26 @@
       {
         "label": "6sqft: NYC extends pied-à-terre tax deadline again amid lawsuit (2026-08-27)",
         "url": "https://www.6sqft.com/nyc-extends-pied-a-terre-tax-deadline-again-amid-lawsuit/"
+      },
+      {
+        "label": "NYC DOF e-filing: exemption applications for owners sent a corrected surcharge bill on 2026-12-01 (deadline 2027-01-04)",
+        "url": "https://a836-pts-efile.nyc.gov/SmartFile/Filing/FilingType/Info/NYC_UPD_NPS"
+      },
+      {
+        "label": "Appellate Division, Second Department: Matter of O’Brien v City of New York, reversed and dismissed for lack of standing (2026-11-04)",
+        "url": "https://www.nycourts.gov/courts/ad2/Handdowns/2026/Decisions/D82319.pdf"
+      },
+      {
+        "label": "NYC DOF property tax rates (2026-27 class rates)",
+        "url": "https://www.nyc.gov/site/finance/property/property-tax-rates.page"
+      },
+      {
+        "label": "NYC Comptroller: The State of the City's Economy and Finances (15 Dec 2026), surcharge billing analysis",
+        "url": "https://comptroller.nyc.gov/wp-content/uploads/documents/State-of-the-Citys-Economy-Finances.pdf"
+      },
+      {
+        "label": "The enacted law: 2026 state budget, Part HH (Tax Law article 30-C)",
+        "url": "https://assembly.state.ny.us/2026budget/2026_bills/enacted/A10009c.pdf"
       }
     ],
     "warnings": [
@@ -41,21 +61,21 @@
       "The surcharge does not apply where the property is a primary residence of the owner, a tenant or subtenant, an immediate family member, a majority-interest holder in an owning entity, or the sole beneficiary of a trust. None of that is visible in this data.",
       "Values shown are DOF market values, which for condos and co-ops are derived from comparable rental income and are typically well below what a unit would sell for."
     ],
-    "reported_total_note": "Press-reported size of the initial roll (Bloomberg, 2026-07-24). Deliberately NOT our own row count: filtering the published rolls to DOF criteria yields 31,556 rows and 31,541 records after dedupe, and quoting that back as corroboration would be circular."
+    "reported_total_note": "Press-reported size of the initial roll (Bloomberg, 2026-07-24). Deliberately NOT our own row count, and not a count of homes over the lines either: like this tool's 31,558 rows, it includes thousands of co-op BUILDING rows, which DOF lists but never charges. Independent counts of homes over the lines are about 24,200."
   },
-  "disclaimer": "This tool republishes the NYC Department of Finance supplemental market value roll of 2026-07-24 and applies DOF's own published rate table. It cannot tell you whether a property is finally subject to the surcharge. That turns on primary residence, which is established by application to DOF, not by any public dataset.",
+  "disclaimer": "This tool republishes the NYC Department of Finance supplemental market value roll (published 2026-07-24; values unchanged in DOF's later re-issues) and applies DOF's own published rate table. It cannot tell you whether a property is finally subject to the surcharge. That turns on primary residence, which is established by application to DOF, not by any public dataset.",
   "deadlines": [
     {
       "id": "homes_condos",
       "label": "Homes and condominiums",
-      "date": "2026-10-06",
-      "note": "DOF extended the surcharge exemption deadline to 6 October 2026 (was 21 August, then 18 September)."
+      "date": "2026-10-13",
+      "note": "DOF's exemption deadline for tax year 2026-27 was 13 October 2026, after three extensions (originally 21 August, then 18 September and 6 October)."
     },
     {
       "id": "coops",
       "label": "Cooperative units",
-      "date": "2026-10-06",
-      "note": "Same extended deadline as homes and condos: 6 October 2026 (was 24 August)."
+      "date": "2026-10-13",
+      "note": "The same final deadline as homes and condos, 13 October 2026 (originally 24 August)."
     }
   ],
   "tax_years": "2026-27 and 2027-28",
@@ -82,15 +102,15 @@
     },
     {
       "id": "home_1_3_family",
-      "label": "One-, two-, or three-family home",
+      "label": "Class one property: 1–3 family home or small condominium",
       "applies_to": [
         "home_1_3"
       ],
       "min_value": 5000000,
-      "comparator": "gt",
+      "comparator": "gte",
       "certainty": "official",
-      "note": "DOF: the surcharge may apply to one-, two-, and three-family homes valued by DOF at more than $5,000,000.",
-      "citation": "nyc.gov/npsurcharge"
+      "note": "Tax Law § 1350-1351: class one property, meaning one-, two- and three-family homes and condominiums of three stories or fewer (tax class 1A/1C), with a DOF market value equal to or greater than $5,000,000. DOF's rate table says the same; one sentence on DOF's page says \"more than $5 million\". Two homes on the roll are valued at exactly $5,000,000, and 38 class-one condominiums are taxed under this line rather than the $1M condo line.",
+      "citation": "Tax Law § 1350; nyc.gov/npsurcharge"
     }
   ],
   "residency_rule": {
@@ -145,7 +165,7 @@
       "effect": "possibly_exempt"
     }
   ],
-  "exemption_documents_note": "Every exemption route requires primary-residence proof for each occupant named: the most recent federal or state tax return, or any two of a DMV-issued ID, a voter identification card, and other proof of primary residence.",
+  "exemption_documents_note": "Every exemption route requires primary-residence proof for each occupant named. Since 5 August 2026 DOF asks for one of: the most recently filed federal or state tax return, or a driver's license or other DMV-issued ID. If neither is available, it asks for both a voter identification card and other proof that the property is the primary residence.",
   "appeal_note": "If DOF denies an exemption application, or if the property's value looks wrong, the NYC Tax Commission hears surcharge appeals. Asking the Tax Commission to review primary-residence status requires also challenging the value, and rules out applying to DOF for the exemption.",
   "tax_model": {
     "status": "OFFICIAL: the rate table below is DOF's published schedule",
@@ -155,13 +175,13 @@
     "existing": {
       "label": "Existing NYC property tax",
       "note": "NYC's ordinary property tax is taxable assessed value x the class tax rate. The surcharge roll carries no assessed value, so this figure is joined from DOF's own FY2027 assessment roll (8y4t-faws, curtxbtot), the billable figure a real bill is computed on, after transitional phase-in and assessment caps. Where that join misses, assessed value falls back to the statutory ratio and the record says so.",
-      "fiscal_year": "FY2025",
-      "rate_note": "Class tax rates are set annually by the City Council. These are FY2025 figures and should be refreshed each year.",
+      "fiscal_year": "FY2027",
+      "rate_note": "FY2027 (tax year 2026-27) class tax rates as published by DOF: the final rates the City Council adopted on 12 November 2026, the same year as the assessed values used here and the first surcharge year. Provisional FY2028 rates normally come at the end of June 2027; in the last two years the final rates followed in the autumn.",
       "class_tax_rates": {
-        "1": 0.20085,
-        "2": 0.125,
-        "3": 0.12289,
-        "4": 0.10592
+        "1": 0.19972,
+        "2": 0.12423,
+        "3": 0.11119,
+        "4": 0.10859
       },
       "assessment_ratio": {
         "1": 0.06,
@@ -171,9 +191,10 @@
       "unmodelled": [
         "Exemptions already netted out of DOF taxable value are reflected; any granted after the FY2027 roll are not",
         "The co-op/condo property tax abatement (17.5%-28.1%), which only applies to primary residences, and so by definition would not apply to a property actually liable for this surcharge",
-        "Class tax rates are the latest adopted; the City Council sets new rates each year and the surcharge covers 2026-27 and 2027-28",
-        "A co-op row is the building, so its assessed value is divided by DOF apartment count to sit beside a per-apartment surcharge"
-      ]
+        "Class tax rates are FY2027 (2026-27); the surcharge also covers 2027-28, whose final rates the City Council sets during 2027",
+        "A co-op building row's taxable value is divided by DOF's apartment count to show an average apartment; the surcharge itself sits on the apartments DOF itemised"
+      ],
+      "rates_source": "https://www.nyc.gov/site/finance/property/property-tax-rates.page"
     },
     "surcharge": {
       "label": "Non-primary residence surcharge",
@@ -190,7 +211,7 @@
           "min": 5000000,
           "max": 15000000,
           "rate": 0.008,
-          "label": "Home, $5M–$15M"
+          "label": "Class one, $5M–$15M"
         },
         {
           "applies_to": [
@@ -199,7 +220,7 @@
           "min": 15000000,
           "max": 25000000,
           "rate": 0.0105,
-          "label": "Home, $15M–$25M"
+          "label": "Class one, $15M–$25M"
         },
         {
           "applies_to": [
@@ -208,7 +229,7 @@
           "min": 25000000,
           "max": null,
           "rate": 0.013,
-          "label": "Home, $25M and over"
+          "label": "Class one, $25M and over"
         },
         {
           "applies_to": [
@@ -242,6 +263,32 @@
         }
       ],
       "exempt_note": "A property with an owner-occupancy signal is shown with the surcharge it would face if no exemption applied. An approved exemption removes it entirely."
+    },
+    "billed": {
+      "amount": 574000000,
+      "properties": 7469,
+      "exempted": 8900,
+      "noticed": 17000,
+      "as_of": "2026-12-04",
+      "status": "preliminary",
+      "by_type": {
+        "home_1_3": [
+          1634,
+          148000000
+        ],
+        "coop": [
+          1491,
+          99000000
+        ],
+        "condo": [
+          4344,
+          327000000
+        ]
+      },
+      "label": "DOF's surcharge bills, as corrected to 4 December 2026",
+      "note": "The NYC Comptroller's preliminary analysis of DOF's posted bills, as adjusted to 4 December 2026: about $574M across 7,469 properties (1,634 homes, 1,491 co-op apartments, 4,344 condos; 93% in Manhattan). DOF's first bills in November came to about $563M on 7,489 properties; corrected bills, in letters dated 1 December, added about $12M by dropping a phase-in for values just above the thresholds that the statute does not mention. DOF has published no official totals; separately, DOF officials told Bloomberg Tax in mid-November that DOF had granted at least 8,900 exemption requests after sending about 17,000 notices.",
+      "source_label": "NYC Comptroller, The State of the City's Economy and Finances (15 Dec 2026), Table 44",
+      "source_url": "https://comptroller.nyc.gov/wp-content/uploads/documents/State-of-the-Citys-Economy-Finances.pdf"
     }
   },
   "classification": {
@@ -270,7 +317,9 @@
       "C0": "home_1_3",
       "S0": "home_1_3",
       "S1": "home_1_3",
-      "S2": "home_1_3"
+      "S2": "home_1_3",
+      "CC": "coop",
+      "DC": "coop"
     },
     "tax_class_hints": {
       "1": "home_1_3",
@@ -317,8 +366,8 @@
     },
     {
       "id": "coop_building",
-      "label": "Co-op reported at building level",
-      "note": "DOF assesses a co-op as one parcel for the whole building; the value shown is the building's, not a single apartment's."
+      "label": "Co-op building row",
+      "note": "DOF lists every co-op building on the roll and, separately, each apartment in it that may be subject. The building row is never charged itself; its listed apartments carry the surcharge, which DOF bills to the co-op corporation."
     }
   ],
   "appeals": {
@@ -354,14 +403,40 @@
     "deadline_note": "Deadline to file with the Tax Commission when appealing DOF's residency and market value determinations together.",
     "dof_first_note": "If you appeal DOF's residency determination to DOF first, you may appeal its FINAL determination to the Tax Commission by the applicable March deadline or within 30 days of the date on DOF's final determination notice, whichever is LATER. A market value appeal still has to meet the March deadline regardless.",
     "dof_first_grace_days": 30,
-    "independent_note": "If you do not appeal residency at all, you can still challenge the market value at the Tax Commission by the applicable March deadline."
+    "independent_note": "If you do not appeal residency at all, you can still challenge the market value at the Tax Commission by the applicable March deadline.",
+    "form": "TC107",
+    "form_note": "Surcharge appeals are filed on Tax Commission form TC107, and only one surcharge appeal may be filed for a property in any one year.",
+    "residency_requires_value_note": "DOF's page: you can ask the Tax Commission to consider primary residence only if you are also challenging the value, and DOF then defers to the Tax Commission."
   },
   "status_update": {
-    "id": "2026-10-06-deadline",
-    "as_of": "2026-09-03",
-    "headline": "Exemption deadline extended to 6 October 2026",
-    "body": "DOF pushed the exemption application deadline to 6 October 2026 for homes, condos and co-ops. A homeowner lawsuit briefly paused the rollout; the city appealed and is continuing. The surcharge itself is not cancelled — first bills are still due 1 January 2027.",
+    "id": "2026-12-15-bills",
+    "as_of": "2026-12-15",
+    "headline": "Surcharge bills are due 4 January 2027",
+    "body": "Bills went out in November, due 4 January; DOF says to pay even while challenging them. The exemption window closed on 13 October; NYC Tax Commission challenges run to 1 March 2027 (condos, co-ops) and 15 March (houses). No court order is blocking the tax: the Staten Island ruling was reversed on 4 November and the Suffolk County challenges are undecided. This site has also corrected how it counts co-op buildings.",
     "source_label": "nyc.gov/npsurcharge",
     "source_url": "https://www.nyc.gov/site/finance/property/non-primary-residence-surcharge.page"
-  }
+  },
+  "bills": {
+    "due": "2027-01-04",
+    "note": "If a property is subject to the surcharge, the charge is on its property tax bill due 4 January 2027. DOF says to pay by the due date even while a Tax Commission challenge is pending: interest accrues on an unpaid balance at the property tax rate, and if the challenge succeeds you can apply to DOF for a refund. No abatement, credit or exemption reduces the surcharge itself. For a co-op, DOF bills the cooperative corporation for the whole development, and the law requires the corporation to collect each apartment's surcharge from that apartment's shareholder.",
+    "source_url": "https://www.nyc.gov/site/finance/property/non-primary-residence-surcharge.page"
+  },
+  "corrected_bill_window": {
+    "date": "2027-01-04",
+    "note": "Owners DOF wrote to on 1 December 2026 about a corrected surcharge bill can apply, or reapply, for an exemption until 4 January 2027. It covers only those letters; for everyone else the 2026-27 window closed on 13 October.",
+    "source_url": "https://a836-pts-efile.nyc.gov/SmartFile/Filing/FilingType/Info/NYC_UPD_NPS",
+    "coop_url": "https://a836-pts-efile.nyc.gov/SmartFile/Filing/FilingType/Info/NYC_UPD_NPS_COOP"
+  },
+  "next_tax_year": {
+    "label": "2027-28",
+    "note": "The surcharge also covers tax year 2027-28, assessed as of 5 January 2027. DOF has not yet published that year's exemption process; check nyc.gov/npsurcharge."
+  },
+  "corrections": [
+    {
+      "date": "2026-12-15",
+      "title": "Co-op buildings were charged as if they were apartments",
+      "body": "DOF's roll marks every row as either a parcel (RECTYPE 1) or a co-op apartment it has itemised (RECTYPE U), and DOF lists apartments one by one only where at least one may be subject. This tool ignored that column and charged co-op buildings as if they were apartments. It charged 989 co-op buildings whose row happens to carry an apartment number (55 Park Avenue's reads \"3W\") as single apartments worth the whole building. It charged 334 class-R9 lots, each a co-op inside a condominium such as 300 East 40th Street's 586 apartments, as single condos. It charged 486 more buildings on an average apartment (the building's value over its apartment count), 290 of them a second time alongside DOF's own apartment rows, and 3 small co-ops as condos. That was 1,812 building rows and about $1.18B a year. Charging only DOF's itemised apartments, and taxing 38 small class-one condominiums under the class-one rules the law sets, cuts the gross before exemptions from $2.90B to $1.70B and the charged rows from 26,013 to 24,218, within 2% of an independent count of the same files."
+    }
+  ],
+  "phases_note": "The state law (Tax Law art. 30-C) sets two phases. For tax years beginning 1 July 2026 and 1 July 2027 the lines are $1,000,000 for condominium and co-op units and $5,000,000 for class one property (1-3 family homes and small condominiums), on DOF's current values. From 1 July 2028 every covered property, including each co-op apartment, is tested at $5,000,000 or more, with condominium and co-op apartments valued from comparable sales rather than rental income. The law expires and is deemed repealed on 30 June 2031."
 }

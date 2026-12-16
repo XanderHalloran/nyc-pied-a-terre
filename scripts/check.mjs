@@ -162,9 +162,9 @@ test('the headline asymmetry: a $2M house is clear while a $1.1M condo is not', 
   assert.equal(evaluate({ building_class: 'R4', market_value: 1_100_000 }).affected, true)
 })
 
-test('the house threshold is strictly above $5M', () => {
-  assert.equal(evaluate({ building_class: 'B2', market_value: 5_000_000 }).affected, false)
-  assert.equal(evaluate({ building_class: 'B2', market_value: 5_000_001 }).affected, true)
+test('the house threshold is $5M or more (Tax Law § 1350)', () => {
+  assert.equal(evaluate({ building_class: 'B2', market_value: 4_999_999 }).affected, false)
+  assert.equal(evaluate({ building_class: 'B2', market_value: 5_000_000 }).affected, true)
 })
 
 test('records within 10% of a threshold are marked near the cutoff', () => {
@@ -301,7 +301,7 @@ test('below every threshold there is no surcharge, even if DOF listed it', () =>
 test('the existing-tax figure is separate and labelled by where assessed value came from', () => {
   const t = tax({ building_class: 'R4', tax_class: '2', market_value: 2_000_000, assessed_value: 230_000, listed_by_source: 'Y' })
   assert.equal(t.assessed_source, 'source')
-  assert.equal(Math.round(t.current), Math.round(230_000 * 0.125))
+  assert.equal(Math.round(t.current), Math.round(230_000 * POLICY.tax_model.existing.class_tax_rates['2']))
   assert.equal(Math.round(t.total), Math.round(t.current + t.surcharge))
   const est = tax({ building_class: 'A1', tax_class: '1', market_value: 6_000_000, listed_by_source: 'Y' })
   assert.equal(est.assessed_source, 'estimated')
@@ -319,52 +319,76 @@ test('building rollup totals the surcharge across a co-op', () => {
   const row = { building_key: 'k', address: '1 A St', borough: 'Manhattan', bbl: null, property_type: 'condo', flags: evaluate(rec), tax: tax(rec) }
   const b = aggregateBuildings([row, row])[0]
   assert.equal(Math.round(b.total_surcharge), 120_000)
-  assert.equal(Math.round(b.total_current_tax), Math.round(2 * 200_000 * 0.125))
+  assert.equal(Math.round(b.total_current_tax), Math.round(2 * 200_000 * POLICY.tax_model.existing.class_tax_rates['2']))
 })
 
-test('DOF thresholds: $1M or more for units, more than $5M for homes', () => {
+test('DOF thresholds: $1M or more for units, $5M or more for homes', () => {
   assert.equal(evaluate({ building_class: 'R4', market_value: 1_000_000 }).affected, true)
   assert.equal(evaluate({ building_class: 'R4', market_value: 999_999 }).affected, false)
-  assert.equal(evaluate({ building_class: 'A1', market_value: 5_000_000 }).affected, false)
-  assert.equal(evaluate({ building_class: 'A1', market_value: 5_000_001 }).affected, true)
+  // Tax Law § 1350: homes "equal to or greater than five million dollars".
+  assert.equal(evaluate({ building_class: 'A1', market_value: 4_999_999 }).affected, false)
+  assert.equal(evaluate({ building_class: 'A1', market_value: 5_000_000 }).affected, true)
 })
 
-// ------------------------------------------------------------ co-op ranking
+// ------------------------------------------------------------ co-ops
 
-test('co-op per-apartment surcharge divides the building charge by its apartment count', () => {
-  // 40-apartment co-op building, DOF value $60M -> top band 6.5% -> $3.9M on the corporation
-  const rec = { building_class: 'D4', tax_class: '2', market_value: 60_000_000, listed_by_source: 'Y' }
-  const t = estimateTax(rec, evaluate(rec))
-  assert.equal(t.rate, 0.065)
-  assert.equal(Math.round(t.surcharge), 3_900_000)
-  assert.equal(Math.round(t.surcharge / 40), 97_500, 'per apartment is the building charge over the door count')
-})
-
-test('a small, very valuable co-op outranks a big cheap one per apartment', () => {
-  const per = (/** @type {number} */ v, /** @type {number} */ apts) => {
-    const rec = { building_class: 'D4', tax_class: '2', market_value: v, listed_by_source: 'Y' }
-    return estimateTax(rec, evaluate(rec)).surcharge / apts
+/**
+ * DOF lists every co-op building (RECTYPE 1) and, separately, each apartment that may be subject
+ * (RECTYPE U). The building row is never charged, whatever value it carries. Before December 2026
+ * charging it billed 989 whole buildings as single apartments, 334 R9 lots as single condos and 486
+ * buildings on an average apartment (290 of them twice, alongside DOF's own apartment rows).
+ */
+test('a co-op building row is never charged, however valuable', () => {
+  // A boutique loft co-op: $60M across 8 apartments, every one of them itemised by DOF over $1M.
+  const parent = {
+    building_class: 'D4', tax_class: '2', listed_by_source: 'Y', coop_parent: 'Y', rectype: '1', property_type: 'coop',
+    market_value: 7_500_000, building_market_value: 60_000_000, apartments: 8, dof_units_listed: 8, dof_units_over: 8,
   }
-  const boutique = per(60_000_000, 8)     // $7.5M per apartment
-  const bigBlock = per(120_000_000, 400)  // $300k per apartment
-  assert.ok(boutique > bigBlock, 'the building total hides which shareholders are actually exposed')
-  assert.equal(Math.round(boutique), 487_500)
-  assert.equal(Math.round(bigBlock), 19_500)
+  const flags = evaluate(parent)
+  assert.equal(estimateTax(parent, flags).surcharge, null, 'its apartments carry the charge, not the building')
+  assert.equal(flags.bucket, 'below_threshold')
+  assert.ok(flags.review.includes('coop_building'))
+  assert.ok(!flags.near_cutoff, 'an average is not a value DOF tests, so it cannot be near a line')
+  assert.ok(explainFlags(parent).checks.some((c) => c.id === 'threshold:coop_parcel'))
+  // 55 Park Avenue's single RECTYPE 1 row carries APTNO "3W": $9.99M across 32 apartments, none
+  // itemised. Read as an apartment it was a $649,350 bill; as the parcel it is nothing.
+  const park = { building_class: 'D4', tax_class: '2', listed_by_source: 'Y', coop_parent: 'Y', rectype: '1', market_value: 9_990_000, parcel_aptno: '3W', dof_units_listed: 0, dof_units_over: 0 }
+  assert.equal(estimateTax(park, evaluate(park)).surcharge, null)
 })
 
-test('a co-op is tested per apartment, so a big moderate-income building is not caught', () => {
-  // Co-op City style: a $606M parcel across 10,914 apartments is ~$56k each — far under $1M.
-  const perApt = Math.round(606_304_000 / 10_914)
-  assert.ok(perApt < 1_000_000)
-  const f = evaluate({ building_class: 'D4', tax_class: '2', market_value: perApt, listed_by_source: 'Y' })
-  assert.equal(estimateTax({ building_class: 'D4', tax_class: '2', market_value: perApt }, f).surcharge, null,
-    'testing the building total instead would charge a moderate-income co-op millions a year')
-  // ...while a small high-value loft co-op is: $31.7M across 5 apartments is $6.34M each.
-  const loft = Math.round(31_700_000 / 5)
-  const lf = evaluate({ building_class: 'D4', tax_class: '2', market_value: loft, listed_by_source: 'Y' })
-  const lt = estimateTax({ building_class: 'D4', tax_class: '2', market_value: loft }, lf)
-  assert.equal(lt.rate, 0.065)
-  assert.equal(Math.round(lt.surcharge), Math.round(loft * 0.065))
+test('a class-one condominium is taxed under the class-one line and rates (Tax Law § 1351)', () => {
+  // Tax class 1C/1A condos (three stories or fewer) are class one property: the $5M line and
+  // 0.8/1.05/1.3%, not the $1M line and 4-6.5% that apply to class two condo units.
+  const small = { building_class: 'R6', tax_class: '1C', market_value: 6_000_000, listed_by_source: 'Y' }
+  const t = estimateTax(small, evaluate(small))
+  assert.equal(classify(small).type, 'condo', 'still shown as a condominium')
+  assert.equal(t.rate, 0.008)
+  assert.equal(Math.round(t.surcharge ?? 0), 48_000)
+  const under = { ...small, market_value: 3_000_000 }
+  assert.equal(estimateTax(under, evaluate(under)).surcharge, null, 'under the $5M class-one line, so not charged')
+  const classTwo = { building_class: 'R4', tax_class: '2', market_value: 3_000_000, listed_by_source: 'Y' }
+  assert.equal(estimateTax(classTwo, evaluate(classTwo)).rate, 0.0525, 'a class-two condo keeps the condo schedule')
+})
+
+test('a DOF-itemised co-op apartment is charged on its own value', () => {
+  // 137-141 Prince St style: DOF values one loft apartment at $6.34M -> top band, 6.5% of the whole value.
+  const unit = { building_class: 'D4', tax_class: '2', listed_by_source: 'Y', rectype: 'U', property_type: 'coop', unit: '3', market_value: 6_340_000 }
+  const t = estimateTax(unit, evaluate(unit))
+  assert.equal(t.rate, 0.065)
+  assert.equal(Math.round(t.surcharge), Math.round(6_340_000 * 0.065))
+  // ...and one under the line in the same building owes nothing.
+  const small = { ...unit, unit: '1', market_value: 640_000 }
+  assert.equal(estimateTax(small, evaluate(small)).surcharge, null)
+})
+
+test('a big moderate-income co-op is never caught, by its building row or anything else', () => {
+  // Co-op City style: a $606M parcel across 10,914 apartments, ~$56k each, none itemised by DOF.
+  const parcel = { building_class: 'D4', tax_class: '2', listed_by_source: 'Y', coop_parent: 'Y', rectype: '1', market_value: Math.round(606_304_000 / 10_914), building_market_value: 606_304_000, apartments: 10_914, dof_units_listed: 0, dof_units_over: 0 }
+  assert.equal(estimateTax(parcel, evaluate(parcel)).surcharge, null)
+  // An R9 lot (a co-op inside a condominium) is a co-op parcel too: 300 E 40 St, $185.6M, 586 apartments.
+  const r9 = { building_class: 'R9', tax_class: '2', listed_by_source: 'Y', coop_parent: 'Y', rectype: '1', property_type: 'coop', market_value: 316_685, building_market_value: 185_577_596, apartments: 586, dof_units_listed: 0, dof_units_over: 0 }
+  assert.equal(classify(r9).type, 'coop')
+  assert.equal(estimateTax(r9, evaluate(r9)).surcharge, null, 'it used to read as one $185.6M condo owing $12.06M a year')
 })
 
 test('the fast path builds no prose — that is what keeps a 31.5k-record load viable', () => {
@@ -417,12 +441,19 @@ test('deadline phase switches from exemption to appeal, with the right date per 
   assert.equal(deadlines(condo, at('2026-07-29')).appeal.date, '2027-03-01')
   assert.equal(deadlines(home, at('2026-07-29')).appeal.date, '2027-03-15')
 
-  // Before the August exemption deadline, that is what leads.
-  assert.equal(deadlines(condo, at('2026-07-29')).phase, 'exemption')
-  // A co-op gets the later of the two exemption dates (24 August, not 21).
+  // Before the exemption deadline, that is what leads. DOF moved it three times; the dates are read
+  // from policy.deadlines, so this pins the boundary around whatever the policy currently says.
   const coop = { building_class: 'D4', tax_class: '2', market_value: 1_500_000, apartments: 4, listed_by_source: 'Y' }
-  assert.equal(deadlines(coop, at('2026-08-22')).phase, 'exemption', 'co-op exemption closes 24 August')
-  assert.equal(deadlines(condo, at('2026-08-22')).phase, 'appeal', 'a condo has already passed 21 August')
+  for (const rec of [condo, coop]) {
+    const due = deadlines(rec, at('2026-07-29')).exemption.date
+    const dayBefore = new Date(new Date(due + 'T12:00:00').getTime() - 86_400_000).toISOString().slice(0, 10)
+    const dayAfter = new Date(new Date(due + 'T12:00:00').getTime() + 86_400_000).toISOString().slice(0, 10)
+    assert.equal(deadlines(rec, at(dayBefore)).phase, 'exemption', `still open the day before ${due}`)
+    assert.equal(deadlines(rec, at(dayAfter)).phase, 'appeal', `appeal phase the day after ${due}`)
+  }
+  // The final 2026-27 deadline was 13 October 2026 for every property type (DOF, nyc.gov/npsurcharge).
+  assert.equal(deadlines(condo, at('2026-07-29')).exemption.date, '2026-10-13')
+  assert.equal(deadlines(coop, at('2026-07-29')).exemption.date, '2026-10-13')
 
   // Between the windows the appeal is the live route; after March both are shut.
   assert.equal(deadlines(condo, at('2027-02-01')).phase, 'appeal')
@@ -432,21 +463,21 @@ test('deadline phase switches from exemption to appeal, with the right date per 
 })
 
 /**
- * The threshold test and the rate table must never disagree. The home rule is "more than $5M"
- * (`gt`) while the first home band starts AT $5M, so the boundary case is the one that can slip
- * through and produce a bill for a property its own bucket calls below-threshold.
+ * The threshold test and the rate table must never disagree. The boundary is where they can: a value
+ * on the line has to be charged by both or neither, never billed by one while the other calls it
+ * below-threshold.
  */
 test('a property under its own threshold is never charged, whatever the band table says', () => {
+  // The home line is "equal to or greater than five million dollars" (Tax Law § 1350), the same edge
+  // the first band starts at, so exactly $5M is charged at 0.8% and one dollar less is not.
   const at5m = { building_class: 'A1', tax_class: '1', market_value: 5_000_000, listed_by_source: 'Y' }
-  const f = evaluate(at5m)
-  const t = estimateTax(at5m, f)
-  assert.equal(f.bucket, 'below_threshold', '"more than $5,000,000" excludes exactly $5,000,000')
-  assert.equal(t.surcharge, null, 'and so nothing may be charged')
+  assert.equal(Math.round(estimateTax(at5m, evaluate(at5m)).surcharge ?? 0), 40_000)
+  const under = { ...at5m, market_value: 4_999_999 }
+  const f = evaluate(under)
+  const t = estimateTax(under, f)
+  assert.equal(f.bucket, 'below_threshold')
+  assert.equal(t.surcharge, null, 'nothing may be charged under the line')
   assert.equal(t.band, null)
-
-  // One dollar more is charged, so the guard has not simply switched the band table off.
-  const over = { ...at5m, market_value: 5_000_001 }
-  assert.ok(estimateTax(over, evaluate(over)).surcharge > 0)
 
   // The condo edge is inclusive (`gte`) and must still charge exactly at the line.
   const condo = { building_class: 'R4', tax_class: '2', market_value: 1_000_000, listed_by_source: 'Y' }
@@ -498,6 +529,8 @@ test('a listed co-op under the per-apartment line owes nothing, and says so', ()
   const asParcel = { ...rec, market_value: 180_000_000, apartments: null }
   assert.ok(estimateTax(asParcel, evaluate(asParcel)).surcharge > 0,
     'testing the parcel total instead of the apartment would charge this building')
+  // ...which is why a co-op parcel row is marked, and a marked one is never charged at any value.
+  assert.equal(estimateTax({ ...asParcel, coop_parent: 'Y' }, evaluate({ ...asParcel, coop_parent: 'Y' })).surcharge, null)
 })
 
 /**
@@ -538,25 +571,30 @@ test('last-sale context joins widely and never reaches the valuation', () => {
 })
 
 /**
- * The revenue sanity check, run against the real roll when one is built. A co-op row is a whole
- * building divided down to one apartment, so any citywide total has to multiply it back — counting
- * it once understated the roll by ~$320M and is the worst bug this app has had. The city's own
- * estimate is ~$500M net; gross with nobody exempt should land near $2.9B, and never above $3.5B.
+ * The money model's sanity band, and the bug it exists to catch: a co-op BUILDING row must never be
+ * charged. Charging them read $2.90B; charging only DOF's itemised apartments gives ~$1.70B, within 2% of
+ * an independent count (piedaterretax.nyc, 2026-07-29: 24,222 records, ~$1.735B before any
+ * exemption). DOF's actual first bills (~$0.56-0.58B after ~8,900 exemptions) must sit below it.
  */
-test('citywide gross scales co-op buildings by their apartment count', () => {
+test('the gross charges DOF-listed apartments, never a co-op building row', () => {
   const file = new URL('../dist/properties.json', import.meta.url)
   if (!existsSync(file)) return // no built dataset in a fresh clone — nothing to check
   const { records } = JSON.parse(readFileSync(file, 'utf8'))
-  let gross = 0, perRow = 0
+  let gross = 0, parentsCharged = 0, unitsCharged = 0
   for (const r of records) {
-    const flags = evaluate(r)
-    const s = estimateTax(r, flags).surcharge ?? 0
-    const homes = classify(r).type === 'coop' && (r.apartments ?? 0) >= 2 ? r.apartments : 1
-    gross += s * homes
-    perRow += s
+    const s = estimateTax(r, evaluate(r)).surcharge ?? 0
+    if (r.coop_parent && s > 0) parentsCharged++
+    if (r.rectype === 'U' && s > 0) unitsCharged++
+    gross += s
   }
-  assert.ok(gross > 2.5e9 && gross < 3.5e9, `gross ${(gross / 1e9).toFixed(2)}B is outside the sane band`)
-  assert.ok(gross - perRow > 3e8, 'co-op buildings barely moved the total — scaling is probably lost')
+  assert.equal(parentsCharged, 0, 'a co-op building row was charged')
+  assert.ok(gross > 1.5e9 && gross < 2.0e9, `gross ${(gross / 1e9).toFixed(2)}B is outside the sane band`)
+  const billed = POLICY.tax_model.billed?.amount
+  if (billed) assert.ok(gross > billed, 'the gross before exemptions must exceed what DOF actually billed')
+  // DOF itemised 5,586 co-op apartments at or over $1M on the 2026-27 roll; each is its own record.
+  assert.ok(unitsCharged > 5_000 && unitsCharged < 6_500, `${unitsCharged} charged co-op apartments`)
+  const park = records.find((/** @type {any} */ r) => r.bbl === '1008930002')
+  if (park) assert.ok(park.coop_parent && !park.unit, '55 Park Avenue is a co-op parcel, not apartment 3W')
 })
 
 /**

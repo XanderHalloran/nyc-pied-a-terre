@@ -2,7 +2,7 @@
 // beats anything with an index — no DuckDB, no SQLite, no worker. Re-measure past ~200k rows.
 
 import { evaluate, explainFlags, classify, estimateTax, explainTax, onCliff, deadlines, POLICY, aggregateBuildings } from './rules.mjs'
-import { toCsvRow } from './normalize.mjs'
+import { toCsvRow, unitKey } from './normalize.mjs'
 import type { Dataset, PropertyRecord, Row, BuildingRow } from '../types'
 import { BANDS, type Filters } from '../state'
 
@@ -88,23 +88,35 @@ export function buildings(rows: Row[]): BuildingRow[] {
 }
 
 /**
- * How many homes one row's money figures describe. A co-op row is a whole BUILDING whose value,
- * surcharge and existing tax were all divided down to one apartment at ingest, so any citywide
- * total has to multiply them back — otherwise a 10,914-apartment co-op counts as one flat.
+ * How many homes one row's money figures describe. A co-op BUILDING row's value and existing tax
+ * were divided down to the average apartment at ingest, so any citywide total multiplies them back,
+ * otherwise a 10,914-apartment co-op counts as one flat. (A building row is never charged, so this
+ * only ever scales "pays now"; the surcharge sits on DOF's itemised apartment rows.)
  */
-export const homesOnRow = (r: Row) => (r.type === 'coop' && (r.apartments ?? 0) >= 2 ? (r.apartments as number) : 1)
+export const homesOnRow = (r: Row) => (r.coop_parent && (r.apartments ?? 0) >= 2 ? (r.apartments as number) : 1)
+
+/**
+ * DOF's itemised co-op apartments (RECTYPE U) sit inside their building's row, whose "pays now" is
+ * already the whole building's. A total of what is paid now skips them when that building row is in
+ * the same set, or the building is counted once whole and again apartment by apartment.
+ */
+export function insideParent(rows: Row[]) {
+  const parents = new Set(rows.filter((r) => r.coop_parent).map((r) => r.bbl))
+  return (r: Row) => r.rectype === 'U' && parents.has(r.bbl)
+}
 
 /** Citywide totals for the current filter — the "in context" numbers. */
 export function taxTotals(rows: Row[]) {
   let current = 0, currentCharged = 0, surcharge = 0, charged = 0, unmodellable = 0, cliffN = 0, cliffAtStake = 0
+  const covered = insideParent(rows)
   for (const r of rows) {
     const n = homesOnRow(r)
-    current += (r.tax.current ?? 0) * n
+    if (!covered(r)) current += (r.tax.current ?? 0) * n
     if (r.tax.surcharge != null) {
       surcharge += r.tax.surcharge * n
       if (r.tax.surcharge > 0) { charged++; currentCharged += (r.tax.current ?? 0) * n }
       if (onCliff(r.tax, r.flags.value_used)) { cliffN++; cliffAtStake += (r.tax.appeal_saving ?? 0) * n }
-    } else if (r.flags.affected) unmodellable++
+    } else if (r.flags.affected && !r.coop_parent) unmodellable++ // a building row is uncharged by rule, not unmodellable
   }
   return {
     current, currentCharged, surcharge, charged, unmodellable, cliffN, cliffAtStake,
@@ -150,6 +162,8 @@ const PROPERTY_COLUMNS = [
   'owner_mailing_state', 'owner_occupied', 'star_exemption', 'listed_by_source',
   'lat', 'lon', 'geocode_source', 'units_in_building', 'building_key', 'imported_at',
   'last_sale_price', 'last_sale_date', 'last_sale_unit', 'last_sale_match', 'sales_in_lot',
+  // The co-op model's own columns, so an export can tell a building row from an apartment.
+  'rectype', 'coop_parent', 'apartments', 'building_market_value', 'dof_units_listed', 'dof_units_over', 'parcel_aptno',
 ] as const
 
 const FLAG_COLUMNS = [
@@ -208,79 +222,86 @@ export const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g
  * Same facts as flags.explain, without the hedging vocabulary — the hedges live in `caveat`.
  */
 /**
- * DOF assesses a co-op as one parcel for the entire building, so a co-op row on the roll is a
- * building, not a home. Everything user-facing has to say so — presenting $136M as "a co-op"
- * would be the single most misleading thing this tool could do.
+ * A co-op BUILDING row (DOF RECTYPE 1). DOF lists every co-op building, and separately lists each
+ * apartment that may be subject (RECTYPE U), so the building row is never charged: it is the answer
+ * to "why is my building on the list?". Presenting its value as one co-op would be the single most
+ * misleading thing this tool could do, and until December 2026 it did exactly that for 1,812 of them.
  */
 export function coopBuilding(r: Row) {
-  const apts = r.apartments ?? 0
-  if (r.type !== 'coop' || apts < 2) return null
-  // The record already carries the AVERAGE apartment: the threshold and rate band apply per unit,
-  // so `market_value` was divided by the apartment count at ingest. Building totals multiply back.
+  if (!r.coop_parent) return null
   return {
-    apartments: apts,
+    apartments: (r.apartments ?? 0) >= 2 ? (r.apartments as number) : null,
+    /** Building value / apartment count. Context only: the surcharge never uses it. */
     perApartment: r.flags.value_used,
     buildingValue: r.building_market_value ?? null,
-    perApartmentSurcharge: r.tax.surcharge,
-    buildingSurcharge: r.tax.surcharge != null ? r.tax.surcharge * apts : null,
+    /** Apartments DOF itemised in this building, and how many of those are at or over $1M. */
+    unitsListed: r.dof_units_listed ?? 0,
+    unitsOver: r.dof_units_over ?? 0,
   }
 }
 
 export interface CoopRank {
+  /** The building's own row when it is in the current set, else its first charged apartment. */
   row: Row
-  apartments: number
-  perApartment: number
-  perApartmentSurcharge: number
+  apartments: number | null
+  unitsListed: number
+  unitsCharged: number
+  /** Sum over the charged apartments: what DOF would bill the co-op corporation if nobody were exempt. */
   buildingSurcharge: number
+  avgSurcharge: number
+  topSurcharge: number
   buildingValue: number | null
-  rate: number
 }
 
 /**
- * Co-op buildings ranked by what the surcharge works out to per apartment — the figure that
- * actually reaches a shareholder, rather than the building total DOF publishes.
- *
- * Only buildings with a known apartment count can be ranked; `unranked` counts the rest so the
- * board never implies it covers every co-op.
+ * Co-op buildings ranked by the surcharge on the apartments DOF itemised in them. DOF bills the
+ * co-op corporation for the whole development, so the building total is the number a board sees;
+ * the per-apartment figures are what reaches a shareholder, allocated by shares in practice.
  */
-export function coopLeaderboard(rows: Row[]): { ranked: CoopRank[]; unranked: number } {
-  const ranked: CoopRank[] = []
-  let unranked = 0
+export function coopLeaderboard(rows: Row[], all: Row[] = rows): { ranked: CoopRank[] } {
+  // Buildings are looked up in the whole dataset, not the filtered view: a filter that keeps a
+  // building's apartments but drops its own row (a value band, the $1M bookmark) must not turn the
+  // building into an apartment or report "4 of 4" when DOF itemised forty.
+  const parents = new Map(all.filter((r) => r.coop_parent).map((r) => [r.bbl, r]))
+  const units = new Map<string, Row[]>()
   for (const r of rows) {
-    if (r.type !== 'coop') continue
-    const c = coopBuilding(r)
-    if (!c || c.perApartmentSurcharge == null || c.perApartment == null || !r.tax.rate) {
-      if (r.flags.affected) unranked++
-      continue
-    }
-    ranked.push({
-      row: r,
-      apartments: c.apartments,
-      perApartment: c.perApartment,
-      perApartmentSurcharge: c.perApartmentSurcharge,
-      buildingSurcharge: c.buildingSurcharge ?? 0,
-      buildingValue: c.buildingValue,
-      rate: r.tax.rate,
-    })
+    if (r.rectype !== 'U' || !r.bbl || !((r.tax.surcharge ?? 0) > 0)) continue
+    const list = units.get(r.bbl)
+    if (list) list.push(r)
+    else units.set(r.bbl, [r])
   }
-  ranked.sort((a, b) => b.perApartmentSurcharge - a.perApartmentSurcharge)
-  return { ranked, unranked }
+  const ranked: CoopRank[] = [...units.entries()].map(([bbl, us]) => {
+    const p = parents.get(bbl)
+    const s = us.map((u) => u.tax.surcharge as number)
+    const total = s.reduce((a, b) => a + b, 0)
+    return {
+      row: p ?? us[0],
+      apartments: p && (p.apartments ?? 0) >= 2 ? (p.apartments as number) : null,
+      unitsListed: p?.dof_units_listed ?? us.length,
+      unitsCharged: us.length,
+      buildingSurcharge: total,
+      avgSurcharge: total / us.length,
+      topSurcharge: Math.max(...s),
+      buildingValue: p?.building_market_value ?? null,
+    }
+  })
+  ranked.sort((a, b) => b.buildingSurcharge - a.buildingSurcharge)
+  return { ranked }
 }
 
 export function plainVerdict(r: Row) {
   const t = r.tax
   const coop = coopBuilding(r)
-  const typeWord = coop ? 'co-op building' : r.type === 'condo' ? 'condo' : r.type === 'coop' ? 'co-op' : r.type === 'home_1_3' ? 'house' : 'property'
+  const typeWord = coop ? 'co-op building' : r.type === 'condo' ? 'condo' : r.type === 'coop' ? 'co-op apartment' : r.type === 'home_1_3' ? 'house' : 'property'
   const threshold = r.flags.threshold
 
-  // On DOF's roll, but under every threshold once the rule is applied the way DOF applies it —
-  // per apartment for a co-op. Nothing is owed, and saying so is the whole job of this branch.
-  // Most of the roll's co-op buildings land here, so getting it wrong alarms a lot of people
-  // who owe nothing.
+  // On DOF's roll, but nothing is owed on this row. Most co-op buildings land here, because a
+  // building row is never charged, so getting it wrong alarms a lot of people who owe nothing.
   const listedBelow = r.flags.status === 'listed' && !t.surcharge && r.flags.bucket === 'below_threshold'
 
   const headline =
-    listedBelow ? 'On the city’s list, but under the line'
+    coop ? (coop.unitsOver > 0 ? 'A co-op building: the apartments that may owe it are listed separately' : 'On the city’s list, but no apartment here is subject')
+    : listedBelow ? 'On the city’s list, but under the line'
     : r.flags.status === 'listed' ? 'On the city’s list'
     : r.flags.status === 'inferred' ? 'Not on the list, but it fits the criteria'
     : 'Does not meet the criteria'
@@ -288,44 +309,35 @@ export function plainVerdict(r: Row) {
   // The "would have been" threshold for an unflagged property comes from the policy, never from
   // a constant retyped into the UI.
   const wouldBe = POLICY.thresholds.find((x) => x.applies_to.includes(r.type))?.min_value ?? null
+  const coopLine = money(POLICY.thresholds.find((x) => x.applies_to.includes('coop'))?.min_value ?? null)
+
+  // DOF sometimes itemises more units than its own apartment count for the building (162 of them),
+  // and then "across 6 apartments, about $4.6M each" sits beside "it lists 10": drop the average.
+  const buildingContext = coop && coop.buildingValue != null
+    ? ` DOF values the building at ${money(coop.buildingValue)}${coop.apartments && coop.unitsListed <= coop.apartments ? ` across ${coop.apartments} apartments, about ${money(coop.perApartment)} each on average` : ''}.`
+    : ''
 
   const why =
-    listedBelow
-      ? coop
-        ? `DOF assesses this co-op as one parcel of ${money(coop.buildingValue)} covering ${coop.apartments} apartments, which is why it appears on the roll. But the threshold applies per apartment, and at ${money(coop.perApartment)} each it is under the ${money(threshold ?? POLICY.thresholds.find((x) => x.applies_to.includes('coop'))?.min_value ?? null)} line. No surcharge is owed.`
-        : `It is on the published roll, but DOF values it at ${money(r.flags.value_used)}, under the ${money(threshold ?? null)} line for ${typeWord}s. No surcharge is owed.`
+    coop
+      ? coop.unitsOver > 0
+        ? `Every co-op building is on DOF’s roll. DOF also lists, one by one, each apartment that may be subject: here it lists ${coop.unitsListed}, and ${coop.unitsOver} ${coop.unitsOver === 1 ? 'is' : 'are'} valued at ${coopLine} or more. Those apartments carry the surcharge, which DOF bills to the co-op corporation. This building row is never charged itself.${buildingContext}`
+        : coop.unitsListed > 0
+          ? `Every co-op building is on DOF’s roll. DOF lists ${coop.unitsListed} apartments in this one, all valued under the ${coopLine} line, so none is charged and neither is the building.${buildingContext}`
+          : `Every co-op building is on DOF’s roll. DOF also lists each apartment that may be subject, and it listed none in this building, so no surcharge applies here.${buildingContext}`
+    : listedBelow
+      ? `It is on the published roll, but DOF values it at ${money(r.flags.value_used)}, under the ${money(threshold ?? null)} line for ${typeWord}s. No surcharge is owed.`
     : r.flags.status === 'not_flagged'
       ? r.flags.value_used == null
         ? `This ${typeWord} has no valuation in the data, so nothing could be checked. That is not the same as being in the clear.`
         : wouldBe != null
           ? `This ${typeWord} is valued at ${money(r.flags.value_used)}, under the ${money(wouldBe)} line for ${typeWord}s.`
           : `This ${typeWord} is valued at ${money(r.flags.value_used)}, and no reported threshold covers this kind of property.`
-      : coop && r.flags.value_used != null
-        ? `DOF values this co-op as one parcel of ${money(coop.buildingValue)} across ${coop.apartments} apartments, so the average apartment is worth ${money(coop.perApartment)} to the city. That per-apartment figure is what the $1M line and the rate band are applied to.`
       : threshold != null && r.flags.value_used != null
         ? `It is a ${typeWord} valued by DOF at ${money(r.flags.value_used)}, at or above the ${money(threshold)} line that applies to ${typeWord}s.`
         : `It is a ${typeWord}. The city listed it, but this record carries no valuation to explain why.`
 
-  const increase = t.increase_pct == null ? null : t.increase_pct >= 10 ? `${t.increase_pct.toFixed(0)} times` : `about ${(t.increase_pct * 100).toFixed(0)}%`
-  const cost = !t.surcharge || !t.rate
-    ? null
-    : coop
-      ? `At ${(t.rate * 100).toFixed(2)}%, that works out to ${moneyFull(coop.perApartmentSurcharge)} a year per apartment, about ${moneyFull(coop.buildingSurcharge)} across the building, billed to the corporation, before any shareholder's exemption.`
-      : `The surcharge would be ${moneyFull(t.surcharge)} a year, ${(t.rate * 100).toFixed(2)}% of the full DOF value` +
-        (t.current ? `, on top of roughly ${moneyFull(t.current)} in property tax already paid. That is an increase of ${increase}.` : '.')
-
-  const next =
-    r.flags.status === 'not_flagged' ? null
-    : listedBelow
-      ? 'DOF’s roll “includes, but is not limited to, those properties that may be subject to the surcharge”. Being on it was never the same as owing it. There is nothing to apply for here.'
-      // "None of that is in public records" was the earlier wording, and it implied the city
-      // *could not* know. It could, for the owner at least — the state already checks primary
-      // residence against income tax filings for STAR. What no record establishes is the rest of
-      // the exemption: which tenant, relative or LLC member lives where. Claim the narrower thing.
-      : 'It is not owed if the home is a main residence: the owner, a tenant, an immediate family member, someone holding a majority stake in an owning company, or the sole beneficiary of a trust. No public record establishes those relationships, so DOF settles it by application. The exemption deadline is 6 October 2026.'
-
   // `status` drives the colour. A property that owes nothing must not be painted like one that does.
-  return { headline, why, cost, next, listedBelow, status: listedBelow ? 'not_flagged' : r.flags.status }
+  return { headline, why, listedBelow, status: listedBelow ? 'not_flagged' : r.flags.status }
 }
 
 /** One legible sentence of building context, when the public-data layer has been pulled in. */
@@ -354,6 +366,10 @@ export function marketGap(r: Row) {
   const dof = r.flags.value_used
   const sale = r.last_sale_price
   if (sale == null || !r.last_sale_date) return null
+  // Every apartment DOF itemises in a co-op carries the co-op's BBL, so the "exact lot" sale join
+  // hands each one the latest sale of ANY apartment in the building. Unless the sale's unit is this
+  // apartment, it is a building sale: say so, and compute no multiple against this apartment.
+  const otherApartment = r.rectype === 'U' && unitKey(r.last_sale_unit ?? '') !== unitKey(r.unit ?? '')
   return {
     sale,
     date: r.last_sale_date,
@@ -361,12 +377,12 @@ export function marketGap(r: Row) {
     // For a co-op row this `dof` is the per-apartment figure, so it is compared against one
     // apartment that actually changed hands — the same unit of measurement on both sides.
     dof,
-    ratio: dof && dof > 0 ? sale / dof : null,
+    ratio: dof && dof > 0 && !otherApartment ? sale / dof : null,
     // Rental-income valuation applies to condos and co-ops; a house is valued to sell.
     statutory: r.type === 'condo' || r.type === 'coop',
     // 'lot' is this property itself. 'building' is the most recent sale of any apartment in it —
     // DOF files apartment sales against the building's base lot, not the roll's unit lot.
-    scope: r.last_sale_match ?? 'lot',
+    scope: otherApartment ? 'building' : r.last_sale_match ?? 'lot',
     others: Math.max(0, (r.sales_in_lot ?? 1) - 1),
     // A single condominium lot (DOF class R9) can hold an entire apartment block — one deed, one
     // tax lot, many homes. Its value covers all of them, so one apartment's sale price is not a
@@ -435,8 +451,9 @@ export function directListing(r: Row) {
 }
 
 /**
- * Where to check this property against the city's own records. Every one of these was
- * confirmed reachable; ACRIS and HPD are search forms, so those get a "paste the BBL" note.
+ * Where to check this property against the city's own records. Re-checked 2026-12-15: OASIS was
+ * dropped because its map is offline ("functional end-of-life"); ACRIS and HPD are search forms,
+ * so those get a "paste the BBL" note.
  */
 export function officialLinks(r: Row) {
   const boro = r.bbl ? r.bbl[0] : null
@@ -444,7 +461,6 @@ export function officialLinks(r: Row) {
   if (r.bbl && boro && r.block && r.lot) {
     links.push({ label: 'City parcel record', url: `https://propertyinformationportal.nyc.gov/parcels/parcel/${r.bbl}`, note: 'ownership, assessments, tax map' })
     links.push({ label: 'Zoning & land use (ZoLa)', url: `https://zola.planning.nyc.gov/l/lot/${boro}/${r.block}/${r.lot}` })
-    links.push({ label: 'Neighbourhood data (OASIS)', url: `http://www.oasisnyc.net/map.aspx?zoomto=lot:${r.bbl}` })
   }
   links.push({ label: 'Deeds & mortgages (ACRIS)', url: 'https://a836-acris.nyc.gov/DS/DocumentSearch/BBL', note: r.bbl ? `search by BBL, paste ${r.bbl}` : 'search by address' })
   links.push({ label: 'Housing complaints (HPD)', url: 'https://hpdonline.nyc.gov/hpdonline/', note: 'search by address' })

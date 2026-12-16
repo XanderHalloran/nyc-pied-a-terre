@@ -106,7 +106,7 @@ this wrong in either direction would misstate every figure in the app, so the st
 That structure has a consequence worth surfacing rather than burying: **every band edge is a cliff.**
 `estimateTax` therefore also returns `floor_edge` (the edge below this property), `appeal_drop` (how
 far the value would have to fall) and `appeal_saving` (what falling would be worth), and `onCliff()`
-answers whether the drop is small relative to the value. 5,959 properties are within 10% of an edge.
+answers whether the drop is small relative to the value. 5,736 properties are within 10% of an edge.
 The wording around it is deliberately arithmetical — it says what the published table implies, never
 that DOF's value is wrong or that a reduction is winnable, which is the Tax Commission's call.
 
@@ -125,25 +125,36 @@ would read as "owes nothing". A record below every threshold returns `0` — gen
 `evaluate()` / `explainFlags()` and `estimateTax()` / `explainTax()` are the same functions behind one
 `verbose` flag. The fast pair skips building the `checks[]` array, the `detail` strings and the
 formula prose; the verbose pair is called only for the one record open in the drawer or on a printed
-report. This was measured, not guessed: composing explanations for all 31,541 records on load cost
+report. This was measured, not guessed: composing explanations for all ~31,500 records on load cost
 **26.9 seconds**, and splitting the paths brought it to **311 ms** — an 87× difference and the reason
 a cold load reaches the map in about a second. Because it is one function with a branch rather than
 two implementations, the fast and verbose paths cannot disagree, and a test asserts they don't.
 
 ### Co-ops are buildings, and this is the bug that matters most
 
-DOF assesses a co-op as **one parcel for the whole building**, but the threshold and the rate band
-apply **per unit** ("cooperative *units* valued at $1,000,000 or more"). So `fetch-nyc.mjs` divides a
-co-op building row's market value by its PLUTO apartment count and keeps the parcel total in
-`building_market_value`; the per-unit figure is what gets tested and rated.
+DOF's roll marks every row with `RECTYPE`: `1` is the parcel, `U` is one co-op apartment. The law
+makes DOF list every co-op property **and** "each individual unit in a co-op property in which at
+least one unit may be subject to the surcharge". So a co-op parcel row (`coop_parent`, set in
+`fetch-nyc.mjs`) is **never charged**: `rules.mjs` skips the threshold test for it and flags it
+`coop_building`. Only DOF's itemised apartments carry the surcharge, each on its own DOF value. A
+parcel row keeps `building_market_value` and an average apartment (building ÷ DOF's `coop_apts`) as
+context, and records how many apartments DOF itemised in it (`dof_units_listed` / `dof_units_over`).
 
-Two places have to multiply back up, and both are single points of truth: `coopBuilding()` for a
-building's own totals, and `homesOnRow()` for any citywide aggregate. Testing the parcel total
-instead of the per-apartment value charged Co-op City (10,914 apartments at ~$56k each) and Roosevelt
-Island tens of millions a year; forgetting to multiply back in the citywide total understated the
-roll by ~$320M. Both bugs shipped at some point and both were caught by the same sanity check — gross
-with nobody exempt should land near $2.9B against the city's ~$500M net estimate — which is now an
-assertion in `npm run check` rather than a thing to remember.
+This replaced a per-apartment-average model in December 2026, and the history is the reason it is
+written down. The average model was right that a parcel total must not be tested as one apartment
+(Co-op City, 10,914 apartments at ~$56k each), but it ignored `RECTYPE`, and against DOF's own rows
+it went wrong three ways: 989 co-op parcels whose row carries an APTNO ("3W", "8") were read as single
+apartments worth the whole building; 334 class-R9 lots (a co-op inside a condominium, e.g. 300 E 40 St,
+586 apartments) were charged as one condo; and 486 parcels were charged on the average apartment, 290
+of them a second time alongside DOF's own unit rows and 196 where DOF itemised nothing (plus 3 small CC/DC
+co-ops charged as condos). That was 1,812 parcel rows and $1.18B. The gross fell from $2.90B to $1.70B, within 2% of
+an independent count of the same
+files and sitting above DOF's first bills (~$0.57B after corrections), as it must.
+
+Two helpers keep totals honest. `homesOnRow()` multiplies a building row's per-apartment "pays now"
+back up; `insideParent()` stops a total adding the itemised apartments on top of the building that
+already contains them. `npm run check` asserts no building row is charged and the gross stays in a
+$1.5–2.0B band, with 55 Park Avenue (one RECTYPE 1 row, APTNO "3W", 32 apartments) pinned as a case.
 
 ### Two audiences, one app
 
@@ -219,7 +230,7 @@ tool starts producing numbers the city would not recognise.
 **Two join keys, and the record says which one hit.** DOF files an apartment sale against the
 building's base lot; the roll carries the condo unit lot. BBL-only matched 12 condos out of 12,375.
 Falling back to borough + normalised street address matches the building — reusing `addressKey()`,
-the same lossy matcher the dedupe path already uses — and lifts coverage to 23,737 of 31,541. A
+the same lossy matcher the dedupe path already uses — and lifts coverage to 23,751 of 31,558. A
 `building` match is worded as "last recorded sale in this building", never as this unit's price.
 
 **The gap is explained where it appears.** Condos and co-ops sell at a median 2.78× and 2.94× DOF's
@@ -279,7 +290,7 @@ bounding box (which rejects swapped lat/lon, state-plane values and `0,0`). Anyt
 back to its **ZIP centroid — derived from the records that do have points**, so no ZIP lookup table
 ships — then to a borough centroid. Fallback positions get a deterministic hash-based jitter so
 stacked records stay distinguishable, `geocode_source` records the downgrade, and the map draws them
-faded with a white ring. A guess never looks like a parcel. 19,070 of 31,541 sit on their exact
+faded with a white ring. A guess never looks like a parcel. 19,068 of 31,558 sit on their exact
 parcel; the rest are on the correct block, and every record says which.
 
 **Framing by bounds, not centre/zoom.** The map fits the five-borough bounding box, so it stays
@@ -319,12 +330,12 @@ in a tower collapses to one building key. Keeping them separate means matching c
 without mangling what the user reads.
 
 **One output file, and it is lean.** Records are written with nulls and empty arrays stripped, which
-is worth several megabytes across 31,541 rows — so consumers read `row.notes` / `row.sources`
+is worth several megabytes across ~31,500 rows — so consumers read `row.notes` / `row.sources`
 defensively with `?? []`. The payload is 21 MB, which Caddy serves as **1.3 MB gzipped**; that is the
 number that matters, and it is why there is no second lazy-loaded file to keep in sync.
 
 **Flags are not persisted.** Ingest computes them once for the summary counts and throws them away.
-The browser re-runs `evaluate()` on load (31,541 records in ~300 ms, thanks to the fast/verbose
+The browser re-runs `evaluate()` on load (~31,500 records in ~300 ms, thanks to the fast/verbose
 split above). That is what makes editing `policy.json` take effect on refresh with no re-ingest —
 the alternative would bake a policy version into the dataset and require a rebuild to change a
 threshold.
@@ -339,7 +350,7 @@ disagrees" land in the same bucket, which is exactly the distinction a reporter 
 
 ## Client-side stack
 
-**No database.** 31,541 records filter through a dozen predicates in a few milliseconds. DuckDB-WASM
+**No database.** ~31,500 records filter through a dozen predicates in a few milliseconds. DuckDB-WASM
 would add megabytes of WASM, an async boundary and a query language to beat a `.filter()` that is
 already imperceptible. The threshold to revisit is roughly 200k rows — at which point the table needs
 virtualising too, which pagination currently avoids.

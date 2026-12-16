@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Row } from '../../types'
 import {
   moneyFull, money, pct, nearby, buildings, POLICY, explainFlags, explainTax,
-  plainVerdict, buildingFacts, officialLinks, listingLinks, directListing, marketGap, coopBuilding, onCliff, deadlines,
+  plainVerdict, buildingFacts, officialLinks, listingLinks, directListing, marketGap, onCliff, deadlines,
   TYPE_LABEL, GEOCODE_LABEL, REVIEW_LABEL, REVIEW_NOTE,
 } from '../../lib/data'
 import { KV, StatusBadge, TypeBadge, Dot } from '../../components/ui'
@@ -46,7 +46,6 @@ function More({ summary, children }: { summary: string; children: React.ReactNod
 function Headline({ row }: { row: Row }) {
   const t = row.tax
   const v = plainVerdict(row)
-  const coop = coopBuilding(row)
   const facts = buildingFacts(row)
   const max = (t.current ?? 0) + (t.surcharge ?? 0)
   const bar = (n: number) => `${max > 0 ? Math.max(2, (n / max) * 100) : 0}%`
@@ -61,14 +60,8 @@ function Headline({ row }: { row: Row }) {
       {t.surcharge != null && t.rate != null ? (
         <div className="figure">
           <div className="big mono">{moneyFull(t.surcharge)}<span className="per">/ year</span></div>
-          {coop?.perApartmentSurcharge != null && (
-            <div className="sub mono">
-              {moneyFull(coop.perApartmentSurcharge)}<span className="per">per apartment · {coop.apartments} in the building</span>
-            </div>
-          )}
           <div className="how">
             {(t.rate * 100).toFixed(2)}% of {moneyFull(row.flags.value_used)} DOF market value
-            {coop ? ' for the whole building' : ''}
           </div>
         </div>
       ) : (
@@ -149,7 +142,7 @@ function Market({ row }: { row: Row }) {
       </More>
     )
   }
-  const when = new Date(m.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  const when = new Date(m.date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
 
   return (
     <div className="market">
@@ -172,14 +165,18 @@ function Market({ row }: { row: Row }) {
       ) : m.ratio != null && (
         <p>
           That is <strong>{m.ratio < 0.1 ? m.ratio.toFixed(2) : m.ratio.toFixed(1)}×</strong> DOF’s {moneyFull(m.dof)}
-          {row.type === 'coop' ? ' per-apartment value' : ' market value'}, the figure the surcharge is charged on.
+          {row.coop_parent
+            ? ' average per apartment (the building’s value over its apartment count). That average is context only: a co-op building row is never charged.'
+            : row.rectype === 'U'
+              ? ' value for this apartment, the figure the surcharge is charged on.'
+              : ' market value, the figure the surcharge is charged on.'}
         </p>
       )}
       {m.multiUnitLot ? null : m.statutory ? (
         <p className="dim">
           Expected, and not a sign the city is undervaluing it: state law requires DOF to value condos and co-ops
           from comparable <em>rental</em> income rather than sale prices, which puts typical sales at a large
-          multiple of DOF’s figure across the whole roll. The surcharge is charged on DOF’s figure regardless.
+          multiple of DOF’s figure across the whole roll.{row.coop_parent ? '' : ' The surcharge is charged on DOF’s figure regardless.'}
         </p>
       ) : (
         <p className="dim">
@@ -236,7 +233,7 @@ function Deadline({ row }: { row: Row }) {
   if (!row.tax.surcharge) return null
   const d = deadlines(row)
   const when = (iso: string, year = false) =>
-    new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
+    new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
 
   // While the exemption window is open it is the only thing worth shouting about. Once it shuts,
   // the Tax Commission window is still open for months and becomes the live route.
@@ -251,16 +248,17 @@ function Deadline({ row }: { row: Row }) {
   if (d.phase === 'appeal') {
     return (
       <div className={d.appeal.days <= 30 ? 'deadline urgent' : 'deadline'}>
-        The exemption deadline ({when(d.exemption.date, true)}) has passed.{' '}
+        The 2026-27 exemption window closed on {when(d.exemption.date, true)}. If this property owes the surcharge,
+        it is on the bill due {when(POLICY.bills.due, true)}.{' '}
         <strong>{d.appeal.days} day{d.appeal.days === 1 ? '' : 's'}</strong> left to challenge the value or the
-        residency finding at the Tax Commission. {d.appeal.label} close {when(d.appeal.date, true)}.
+        residency finding at the Tax Commission: Tax Class {d.appeal.tax_class} appeals close {when(d.appeal.date, true)}.
       </div>
     )
   }
   return (
     <div className="deadline">
-      Both windows for these tax years have closed: the exemption deadline ({when(d.exemption.date, true)}) and the
-      Tax Commission deadline ({when(d.appeal.date, true)}).
+      The 2026-27 windows have closed: the exemption deadline ({when(d.exemption.date, true)}) and the Tax Commission
+      deadline ({when(d.appeal.date, true)}). {POLICY.next_tax_year.note}
     </div>
   )
 }
@@ -277,7 +275,7 @@ function Appeal({ row }: { row: Row }) {
   const d = deadlines(row)
   const a = POLICY.appeals
   const cliff = onCliff(t, row.flags.value_used) && t.appeal_saving
-  const when = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  const when = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric', year: 'numeric' })
 
   return (
     <More summary={cliff ? `Challenge the value, worth ${moneyFull(t.appeal_saving)} a year here` : 'Challenge the value or the residency finding'}>
@@ -298,9 +296,10 @@ function Appeal({ row }: { row: Row }) {
         {a.grounds.map((g) => <li key={g.id}><strong>{g.label}.</strong> {g.note}</li>)}
       </ul>
       <p>
-        <strong>Deadline for this property: {when(d.appeal.date)}</strong> ({d.appeal.label}).{' '}
-        {d.appeal.open ? `${d.appeal.days} days from today.` : 'That date has passed.'}
+        <strong>Deadline for this property: {when(d.appeal.date)}</strong> (Tax Class {d.appeal.tax_class}).{' '}
+        {d.appeal.open ? `${d.appeal.days} days from today.` : 'That date has passed.'} {a.form_note}
       </p>
+      <p className="dim">{POLICY.bills.note}</p>
       <p className="dim">{a.dof_first_note}</p>
       <p className="dim">{a.independent_note}</p>
       <div className="stack" style={{ gap: 5, marginTop: 8 }}>
@@ -324,34 +323,53 @@ function Calculation({ row }: { row: Row }) {
         <ul>{t.caveats.map((c) => <li key={c}>{c}</li>)}</ul>
       )}
       <p className="dim">
-        The “tax now” figure is an order of magnitude, not a bill. It leaves out{' '}
-        {m.existing.unmodelled.length} adjustments including {m.existing.unmodelled[0].split(',')[0].toLowerCase()}.
+        The “tax now” figure is an order of magnitude, not a bill. It leaves out {m.existing.unmodelled.length}{' '}
+        adjustments, such as exemptions granted after DOF's FY2027 roll.
       </p>
     </More>
   )
 }
 
 /**
- * Never a disclosure. By this project's own methodology roughly five of every six dollars on the
- * roll are expected to be exempted, so for most visitors this block is the answer, not the appendix.
+ * Never a disclosure. About two of every three dollars on the roll were exempted away in the first
+ * billing, so for most visitors this block is the answer, not the appendix. Its links follow the
+ * clock: while DOF's exemption window is open, applying leads; once it shuts, the Tax Commission does.
  */
 function Exemptions({ row }: { row: Row }) {
   // Same gate as Deadline: there is nothing to remove from a property with no surcharge.
   if (!row.tax.surcharge) return null
+  const open = deadlines(row).phase === 'exemption'
+  const corrected = new Date(POLICY.corrected_bill_window.date + 'T12:00:00').getTime() > Date.now()
+  const dof = (
+    <a className="official" href="https://www.nyc.gov/site/finance/property/non-primary-residence-surcharge.page" target="_blank" rel="noreferrer">
+      {open
+        ? <><b>Apply for an exemption at DOF ↗</b><span>the official page, forms and affidavits</span></>
+        : <><b>DOF surcharge page ↗</b><span>billing and determinations; 2026-27 applications closed {new Date(POLICY.deadlines[0].date + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', day: 'numeric' })}</span></>}
+    </a>
+  )
+  const tc = (
+    <a className="official" href="https://www.nyc.gov/site/taxcommission/forms/surcharge-appeal.page" target="_blank" rel="noreferrer">
+      <b>{open ? 'Challenge the value ↗' : 'Challenge the value or a denied exemption ↗'}</b>
+      <span>NYC Tax Commission, form {POLICY.appeals.form}</span>
+    </a>
+  )
   return (
     <div className="exempt-block">
-      <h3>How to remove it: {POLICY.exemptions.length} ways to qualify</h3>
+      <h3>{open ? `How to remove it: ${POLICY.exemptions.length} ways to qualify` : `Ways it is not owed (${POLICY.exemptions.length})`}</h3>
       <div className="stack" style={{ gap: 5, marginBottom: 9 }}>
-        <a className="official" href="https://www.nyc.gov/site/finance/property/non-primary-residence-surcharge.page" target="_blank" rel="noreferrer">
-          <b>Apply for an exemption at DOF ↗</b><span>the official page, forms and affidavits</span>
-        </a>
+        {open ? <>{dof}{tc}</> : <>{tc}{dof}</>}
         <a className="official" href="https://www.nyc.gov/site/finance/property/property-surcharge-eligiblity-tool.page" target="_blank" rel="noreferrer">
-          <b>DOF eligibility guide ↗</b><span>check whether you may be exempt before you file</span>
-        </a>
-        <a className="official" href="https://www.nyc.gov/site/taxcommission/forms/surcharge-appeal.page" target="_blank" rel="noreferrer">
-          <b>Challenge the value ↗</b><span>NYC Tax Commission surcharge appeal</span>
+          <b>DOF eligibility guide ↗</b><span>who qualifies, and with what documents</span>
         </a>
       </div>
+      {!open && corrected && (
+        <p className="small" style={{ margin: '0 0 6px', lineHeight: 1.55 }}>
+          {POLICY.corrected_bill_window.note}{' '}
+          <a href={row.type === 'coop' ? POLICY.corrected_bill_window.coop_url : POLICY.corrected_bill_window.source_url} target="_blank" rel="noreferrer">
+            {row.type === 'coop' ? 'DOF’s co-op filing page ↗' : 'DOF’s filing page ↗'}
+          </a>
+        </p>
+      )}
       <p className="small muted" style={{ margin: '0 0 6px', lineHeight: 1.55 }}>{POLICY.residency_rule.note}</p>
       <ul>
         {POLICY.exemptions.map((e) => <li key={e.id}><strong>{e.label}.</strong> {e.note}</li>)}
@@ -455,7 +473,7 @@ export default function DetailDrawer({ row, all, onClose, onSelect, onCompare, i
         <Deadline row={row} />
 
         <div className="row wrap" style={{ marginTop: 10 }}>
-          <button className="small" onClick={() => window.print()} title="One page you can hand to an accountant or attach to an application">Save a one-page summary</button>
+          <button className="small" onClick={() => window.print()} title="A summary you can hand to an accountant or attach to an application">Save a printable summary</button>
           <button className="small" onClick={() => copy([row.address, row.unit, row.borough, 'NY', row.zip].filter(Boolean).join(', '), 'Address')}>Copy address</button>
           <button className="small" onClick={() => copy(location.href, 'Link')}>Copy link</button>
           {expert && <button className="small" onClick={() => onCompare(row.id)} aria-pressed={inCompare}>{inCompare ? 'In compare' : 'Compare'}</button>}

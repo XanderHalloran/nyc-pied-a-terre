@@ -3,53 +3,50 @@ import type { Row } from '../../types'
 import { coopLeaderboard, money, moneyFull, download, stamp, type CoopRank } from '../../lib/data'
 import { toCsvRow } from '../../lib/normalize.mjs'
 
-type Key = 'perApartmentSurcharge' | 'perApartment' | 'buildingSurcharge' | 'apartments' | 'value'
+type Key = 'buildingSurcharge' | 'unitsCharged' | 'avgSurcharge' | 'topSurcharge' | 'value'
 
 const COLS: { k: Key; label: string; title?: string }[] = [
-  { k: 'perApartmentSurcharge', label: 'Per apartment / yr', title: 'The building surcharge divided by the number of apartments' },
-  { k: 'perApartment', label: 'Value per apartment' },
-  { k: 'apartments', label: 'Apartments' },
-  { k: 'buildingSurcharge', label: 'Whole building / yr' },
+  { k: 'buildingSurcharge', label: 'Building / yr', title: 'Summed over the apartments DOF itemised at or over $1M: what DOF would bill the co-op corporation if nobody were exempt' },
+  { k: 'unitsCharged', label: 'Apartments charged', title: 'Itemised apartments at or over $1M, of all the apartments DOF itemised in the building' },
+  { k: 'avgSurcharge', label: 'Per charged apartment', title: 'The building figure divided by the apartments charged' },
+  { k: 'topSurcharge', label: 'Highest apartment' },
   { k: 'value', label: 'DOF value (building)' },
 ]
 
-const val = (c: CoopRank, k: Key) =>
-  k === 'value' ? c.buildingValue ?? 0 : k === 'perApartment' ? c.perApartment : c[k]
+const val = (c: CoopRank, k: Key) => (k === 'value' ? c.buildingValue ?? 0 : c[k])
 
-export default function CoopLeaderboard({ rows, onOpen }: { rows: Row[]; onOpen: (id: string) => void }) {
-  const [sort, setSort] = useState<{ k: Key; dir: 1 | -1 }>({ k: 'perApartmentSurcharge', dir: -1 })
+export default function CoopLeaderboard({ rows, all, onOpen }: { rows: Row[]; all: Row[]; onOpen: (id: string) => void }) {
+  const [sort, setSort] = useState<{ k: Key; dir: 1 | -1 }>({ k: 'buildingSurcharge', dir: -1 })
   const [maxApts, setMaxApts] = useState<number | null>(null)
 
-  const { ranked, unranked } = useMemo(() => coopLeaderboard(rows), [rows])
+  const { ranked } = useMemo(() => coopLeaderboard(rows, all), [rows, all])
   const list = useMemo(() => {
-    const l = maxApts ? ranked.filter((c) => c.apartments <= maxApts) : ranked
+    const l = maxApts ? ranked.filter((c) => c.apartments != null && c.apartments <= maxApts) : ranked
     return [...l].sort((a, b) => (val(a, sort.k) - val(b, sort.k)) * sort.dir)
   }, [ranked, sort, maxApts])
 
   const totals = useMemo(() => {
-    const apts = ranked.reduce((a, c) => a + c.apartments, 0)
+    const units = ranked.reduce((a, c) => a + c.unitsCharged, 0)
     const sur = ranked.reduce((a, c) => a + c.buildingSurcharge, 0)
-    return { buildings: ranked.length, apts, sur, avg: apts ? sur / apts : 0 }
+    return { buildings: ranked.length, units, sur, avg: units ? sur / units : 0 }
   }, [ranked])
 
   function exportCsv() {
-    const cols = ['rank', 'address', 'borough', 'bbl', 'apartments', 'dof_building_value', 'value_per_apartment', 'rate', 'building_surcharge', 'surcharge_per_apartment']
+    const cols = ['rank', 'address', 'borough', 'bbl', 'apartments_in_building', 'apartments_itemised_by_dof', 'apartments_charged', 'dof_building_value', 'building_surcharge', 'surcharge_per_charged_apartment', 'highest_apartment_surcharge']
     const lines = list.map((c, i) =>
       toCsvRow([
-        i + 1, c.row.address, c.row.borough, c.row.bbl, c.apartments,
-        c.buildingValue, Math.round(c.perApartment), c.rate,
-        Math.round(c.buildingSurcharge), Math.round(c.perApartmentSurcharge),
+        i + 1, c.row.address, c.row.borough, c.row.bbl, c.apartments, c.unitsListed, c.unitsCharged,
+        c.buildingValue, Math.round(c.buildingSurcharge), Math.round(c.avgSurcharge), Math.round(c.topSurcharge),
       ]),
     )
-    download(`nyc-coop-surcharge-per-apartment-${stamp()}.csv`, [toCsvRow(cols), ...lines].join('\n'))
+    download(`nyc-coop-buildings-surcharge-${stamp()}.csv`, [toCsvRow(cols), ...lines].join('\n'))
   }
 
   if (!ranked.length)
     return (
       <div className="loading">
         <div style={{ maxWidth: 460, textAlign: 'center' }} className="muted">
-          No co-op buildings with a known apartment count match the current filters.
-          {unranked > 0 && <> {unranked.toLocaleString()} co-op record{unranked === 1 ? '' : 's'} could not be ranked.</>}
+          No co-op building with an itemised apartment at or over $1M matches the current filters.
         </div>
       </div>
     )
@@ -58,8 +55,8 @@ export default function CoopLeaderboard({ rows, onOpen }: { rows: Row[]; onOpen:
     <>
       <div className="row wrap" style={{ padding: '7px 8px', gap: 10, borderBottom: '1px solid var(--line)' }}>
         <span className="mono small muted">
-          <strong>{totals.buildings.toLocaleString()}</strong> co-op buildings · {totals.apts.toLocaleString()} apartments ·{' '}
-          {money(totals.sur)}/yr total · {moneyFull(totals.avg)} average per apartment
+          <strong>{totals.buildings.toLocaleString()}</strong> co-op buildings · {totals.units.toLocaleString()} apartments charged ·{' '}
+          {money(totals.sur)}/yr if nobody is exempt · {moneyFull(totals.avg)} per charged apartment
         </span>
         <div className="grow" />
         <label className="row small" style={{ gap: 5 }}>
@@ -79,9 +76,12 @@ export default function CoopLeaderboard({ rows, onOpen }: { rows: Row[]; onOpen:
       </div>
 
       <div className="small muted" style={{ padding: '6px 9px', borderBottom: '1px solid var(--line)', lineHeight: 1.5 }}>
-        DOF assesses a co-op as one parcel, so the $1M threshold and the rate band are applied to the building value divided
-        by its apartment count, giving the average apartment. Real co-op charges are allocated by <strong>shares</strong>, not per
-        door, so a larger apartment carries more than this average and a studio less. {unranked > 0 && <>The other {unranked.toLocaleString()} co-op record{unranked === 1 ? '' : 's'} on the roll are individual units DOF already values one by one. Those sit in the Properties tab, not here.</>}
+        Co-op buildings are on DOF’s roll as one row each, but the surcharge applies per apartment, and DOF lists separately each
+        apartment that may be subject. This board adds up the listed apartments valued at $1M or more in each co-op tax lot. DOF
+        bills the surcharge to the <strong>co-op corporation</strong> for the whole development, and the law requires the
+        corporation to collect each apartment’s surcharge from that apartment’s shareholder (Tax Law § 1354(c)). A building with no
+        listed apartment over the line owes nothing and is not shown here. Under a filter, a building’s figures cover only the
+        apartments in view.
       </div>
 
       <table className="grid">
@@ -113,10 +113,13 @@ export default function CoopLeaderboard({ rows, onOpen }: { rows: Row[]; onOpen:
                 {c.row.public?.year_built ? <span className="dim small"> · {c.row.public.year_built}</span> : null}
               </td>
               <td className="muted">{c.row.borough ?? '—'}</td>
-              <td className="num" style={{ color: 'var(--danger)', fontWeight: 600 }}>{moneyFull(c.perApartmentSurcharge)}</td>
-              <td className="num muted">{money(c.perApartment)}</td>
-              <td className="num">{c.apartments.toLocaleString()}</td>
-              <td className="num muted">{money(c.buildingSurcharge)}</td>
+              <td className="num" style={{ color: 'var(--danger)', fontWeight: 600 }}>{money(c.buildingSurcharge)}</td>
+              <td className="num">
+                {c.unitsCharged.toLocaleString()}
+                <span className="dim small"> of {c.unitsListed.toLocaleString()}</span>
+              </td>
+              <td className="num muted">{moneyFull(c.avgSurcharge)}</td>
+              <td className="num muted">{moneyFull(c.topSurcharge)}</td>
               <td className="num muted">{money(c.buildingValue)}</td>
             </tr>
           ))}
